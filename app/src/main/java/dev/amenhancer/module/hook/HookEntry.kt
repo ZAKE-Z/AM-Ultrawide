@@ -1,0 +1,176 @@
+package dev.amenhancer.module.hook
+
+import android.app.Application
+import android.content.Context
+import android.util.Log
+import dev.amenhancer.module.config.ConfigurationReader
+import dev.amenhancer.module.config.TargetConfigClient
+import io.github.libxposed.api.XposedModule
+import io.github.libxposed.api.XposedModuleInterface.ModuleLoadedParam
+import io.github.libxposed.api.XposedModuleInterface.PackageReadyParam
+import java.lang.reflect.Method
+import java.util.concurrent.atomic.AtomicBoolean
+
+class HookEntry : XposedModule() {
+    private val bootstrap = EmbeddedBootstrap()
+    private val applicationHooksInstalled = AtomicBoolean(false)
+    private val resourcePreparationStarted = AtomicBoolean(false)
+    private val resourcePreparationFailed = AtomicBoolean(false)
+    private val initializationStarted = AtomicBoolean(false)
+
+    @Volatile
+    private var embeddedConfig: TargetConfigClient? = null
+
+    @Volatile
+    private var processName: String = ""
+
+    override fun onModuleLoaded(param: ModuleLoadedParam) {
+        ModernXposedRuntime.attach(this)
+        val moduleInfo = runCatching { getModuleApplicationInfo() }.getOrNull()
+        AppleMusicHostFactory.initializeModulePaths(
+            nativeLibDir = moduleInfo?.nativeLibraryDir,
+            apkPaths = listOfNotNull(moduleInfo?.sourceDir, moduleInfo?.publicSourceDir) +
+                moduleInfo?.splitSourceDirs.orEmpty(),
+        )
+        processName = param.processName
+        log(
+            Log.INFO,
+            "AppleMusicEnhancer",
+            "loaded in ${param.processName}; framework=$frameworkName API=$apiVersion",
+        )
+    }
+
+    override fun onPackageReady(param: PackageReadyParam) {
+        if (apiVersion < 102) {
+            ModernXposedRuntime.log("framework API $apiVersion is below the API 102 minimum")
+            return
+        }
+        if (!bootstrap.prepare(
+                packageName = param.packageName,
+                processName = processName,
+                isFirstPackage = param.isFirstPackage,
+                mainProcessName = param.applicationInfo.processName?.takeIf(String::isNotBlank) ?: param.packageName,
+            )
+        ) return
+        ModernXposedRuntime.attach(this)
+        runCatching { getRemotePreferences(CarDpiHook.REMOTE_PREFS_GROUP) }
+            .onSuccess { CarDpiHook.bindRemotePreferences(it) }
+            .onFailure { ModernXposedRuntime.log("CarDpiHook remote prefs unavailable; using default DPI", it) }
+        CarDpiHook.install()
+        installApplicationBootstrap(param.packageName, param.applicationInfo.className, param.classLoader)
+    }
+
+    private fun installApplicationBootstrap(
+        targetPackageName: String,
+        applicationClassName: String?,
+        targetClassLoader: ClassLoader,
+    ) {
+        if (!applicationHooksInstalled.compareAndSet(false, true)) return
+        val applicationClass = applicationClassName
+            ?.takeIf(String::isNotBlank)
+            ?.let { className ->
+                runCatching { targetClassLoader.loadClass(className) }
+                    .getOrNull()
+                    ?.takeIf { Application::class.java.isAssignableFrom(it) }
+            }
+        val methods = linkedSetOf<Method>()
+        listOfNotNull(applicationClass, Application::class.java).forEach { type ->
+            runCatching { type.getDeclaredMethod("onCreate") }
+                .getOrNull()
+                ?.let(methods::add)
+        }
+        methods.forEach { onCreate ->
+            ModernXposedRuntime.hookMethod(onCreate, object : ModernMethodHook() {
+                override fun beforeHookedMethod(param: MethodHookParam) {
+                    runCatching {
+                        val application = param.thisObject as? Application ?: return
+                        if (application.packageName != targetPackageName) return
+                        if (!isTargetMainProcess(application)) return
+                        if (!bootstrap.supports(targetClassLoader)) {
+                            ModernXposedRuntime.log("host ${targetBuild(application).displayName} does not expose Apple Music 7.0+ Fragment player")
+                            return
+                        }
+                        if (embeddedConfig != null || resourcePreparationFailed.get()) return
+                        if (!resourcePreparationStarted.compareAndSet(false, true)) return
+                        try {
+                            val prefs = application.applicationContext.getSharedPreferences(
+                                EMBEDDED_PREFERENCES_NAME,
+                                Context.MODE_PRIVATE,
+                            )
+                            val reader = object : ConfigurationReader {
+                                override fun values(): Map<String, *> = prefs.all
+                            }
+                            if (!bootstrap.bind(reader)) {
+                                resourcePreparationStarted.set(false)
+                                return
+                            }
+                            val config = TargetConfigClient(bootstrap.reader) { health ->
+                                ModernXposedRuntime.log("${health.feature}: ${health.state} - ${health.message} [${health.targetVersion}]")
+                            }
+                            AppleMusicHostFactory.installDensity(
+                                application = application,
+                                configuredDpi = config.settings().appleMusicDpiOverrideDpi,
+                            )
+                            runCatching { FeatureInstallation.registerResources(config) }
+                                .getOrElse { error ->
+                                    resourcePreparationFailed.set(true)
+                                    throw error
+                                }
+                            embeddedConfig = config
+                        } catch (error: Throwable) {
+                            resourcePreparationStarted.set(false)
+                            throw error
+                        }
+                    }.onFailure { error ->
+                        ModernXposedRuntime.log("embedded resource preparation failed open: $error")
+                    }
+                }
+
+                override fun afterHookedMethod(param: MethodHookParam) {
+                    runCatching {
+                        val application = param.thisObject as? Application ?: return
+                        if (application.packageName != targetPackageName) return
+                        if (!isTargetMainProcess(application)) return
+                        val config = embeddedConfig ?: return
+                        if (!initializationStarted.compareAndSet(false, true)) return
+                        runCatching {
+                            FeatureInstallation.installEmbedded(
+                                config = config,
+                                application = application,
+                                targetClassLoader = targetClassLoader,
+                            )
+                        }.onFailure { error ->
+                            ModernXposedRuntime.log("embedded feature installation failed open", error)
+                        }
+                    }.onFailure { error ->
+                        ModernXposedRuntime.log("embedded initialization failed open: $error")
+                    }
+                }
+            })
+        }
+    }
+
+    private fun isTargetMainProcess(application: Application): Boolean =
+        currentProcessName(application) ==
+            (application.applicationInfo.processName?.takeIf(String::isNotBlank) ?: application.packageName)
+
+    private fun currentProcessName(application: Application): String? {
+        val applicationProcessName = runCatching {
+            Application::class.java.getDeclaredMethod("getProcessName")
+                .invoke(null) as? String
+        }.getOrNull()
+        val activityThreadProcessName = runCatching {
+            Class.forName("android.app.ActivityThread")
+                .getDeclaredMethod("currentProcessName")
+                .invoke(null) as? String
+        }.getOrNull()
+        return applicationProcessName?.takeIf(String::isNotBlank)
+            ?: activityThreadProcessName?.takeIf(String::isNotBlank)
+            ?: application.applicationInfo.processName?.takeIf(String::isNotBlank)
+            ?: application.packageName
+    }
+
+    private companion object {
+        const val EMBEDDED_PREFERENCES_NAME = "ampp-embedded-settings"
+    }
+}

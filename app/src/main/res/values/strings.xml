@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name" translatable="false">AM++ Ultrawide</string>
+    <string name="xposed_description">Apple Music 7.0+ landscape &amp; ultrawide 3-column player adaptation with version-agnostic dynamic hooks, player recovery, and DPI override</string>
+</resources>
