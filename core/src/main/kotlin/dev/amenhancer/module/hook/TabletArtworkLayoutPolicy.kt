@@ -113,13 +113,11 @@ object TabletArtworkLayoutPolicy {
     private const val COLUMN_GAP_COUNT = 2
 
     const val SONG_WIDTH_FRACTION = 0.45f
-    /**
-     * The cover-left variants follow the 1800x720 TV/CarPlay reference: the song host
-     * spans the 500px cover column plus the 580px controls column (60% of the width),
-     * leaving the 720px right pane to lyrics or the playlist.
-     */
+    @Volatile
+    var layout = WideLayout()
+
     fun songWidthFraction(variant: SongColumnVariant): Float =
-        if (variant == SongColumnVariant.CENTERED) SONG_WIDTH_FRACTION else RIGHT_PANE_START_FRACTION
+        if (variant == SongColumnVariant.CENTERED) SONG_WIDTH_FRACTION else layout.songFraction
     private const val CONTROLS_ROW_FRACTION = 0.25f
     private const val DRAG_ROW_FRACTION = 0.45f
     private const val DRAG_MIN_CSS_PX = 30
@@ -174,12 +172,7 @@ object TabletArtworkLayoutPolicy {
     // Outer left margin (screen -> cover) == outer right margin (lyrics -> screen) == 56/1800.
     // Cover-to-controls gap == controls-to-lyrics gap == 36/1800.
     const val OUTER_EDGE_GAP_FRACTION = 56f / 1800f
-    private const val INNER_COLUMN_GAP_FRACTION = 36f / 1800f
-    private const val RIGHT_PANE_START_FRACTION = 1036f / 1800f
     private const val COVER_COLUMN_FRACTION = 500f / 1800f
-    private const val COVER_LEFT_EDGE_FRACTION = OUTER_EDGE_GAP_FRACTION
-    private const val COVER_TO_CONTROLS_GAP_FRACTION = INNER_COLUMN_GAP_FRACTION
-    private const val CENTER_COLUMN_PAD_RIGHT_FRACTION = INNER_COLUMN_GAP_FRACTION
     private const val TV_COVER_HEIGHT_FRACTION = 440f / 720f
     private const val TV_COVER_COLUMN_FILL = 0.88f
     /** Title size of the TV reference (enlarged 20% per user request: 38 * 1.20 = 45.6 / 720). */
@@ -335,8 +328,12 @@ object TabletArtworkLayoutPolicy {
             else (tuning?.songWidthFraction ?: songWidthFraction(variant)) * (width - COLUMN_GAP_COUNT * gap)
         // The centered variant keeps the reference 38vw cap; the cover-left variants
         // size the cover inside its own TV-style left column.
+        val settings = layout
+        val columnGap = settings.gapPercent * width / 100f
+        val columnEnd = settings.songFraction * width
         val coverWidthCap = if (variant == SongColumnVariant.CENTERED) COVER_WIDTH_FRACTION * width
-            else COVER_COLUMN_FRACTION * width * TV_COVER_COLUMN_FILL
+            else minOf(COVER_COLUMN_FRACTION * width * TV_COVER_COLUMN_FILL,
+                (columnEnd - settings.leftFraction * width - 2 * columnGap) * 0.49f)
         val coverSize = minOf(coverFraction * height, coverWidthCap)
         val thumbBase = THUMB_BAND_VH * height
         val controlsPadTop = if (height <= SHORT_HEIGHT_CSS_PX) 0f
@@ -404,11 +401,10 @@ object TabletArtworkLayoutPolicy {
             SongColumnVariant.COVER_LEFT_SWITCHER -> {
                 // Tight left edge margin for the cover; middle controls follow right after it,
                 // leaving a wider right pane so lyrics/queue extend close to the right edge.
-                coverLeft = maxOf(COVER_LEFT_EDGE_FRACTION * width, tuning?.coverLeftInsetCss ?: 0f)
-                val coverGap = tuning?.coverControlsGapCss ?: (COVER_TO_CONTROLS_GAP_FRACTION * width)
+                coverLeft = maxOf(settings.leftFraction * width, tuning?.coverLeftInsetCss ?: 0f)
+                val coverGap = tuning?.coverControlsGapCss ?: columnGap
                 contentLeft = coverLeft + coverSize + coverGap
-                val columnEnd = songWidthFraction(variant) * width
-                contentWidth = (columnEnd - contentLeft - CENTER_COLUMN_PAD_RIGHT_FRACTION * width).coerceAtLeast(1f)
+                contentWidth = (columnEnd - contentLeft - columnGap).coerceAtLeast(1f)
                 // Center metadata across the combined cover and playback-controls region.
                 metadataLeft = coverLeft
                 metadataWidth = (contentLeft + contentWidth - metadataLeft).coerceAtLeast(1f)
@@ -485,9 +481,8 @@ object TabletArtworkLayoutPolicy {
             else mediaHeight
         val mediaScale = glyphScale(height, width, tall = 3f, standard = 2f, short = 1.5f, tiny = 1f)
         val playScale = glyphScale(height, width, tall = 2f, standard = 1.1f, short = 0.8f, tiny = PHONE_GLYPH_SCALE)
-        // Transport shrunk 10%: 1.8 * 0.9 = 1.62; Mode shrunk 10%: 2.0 * 0.9 = 1.8
-        val playIconFactor = if (variant == SongColumnVariant.CENTERED) 1f else 1.62f
-        val skipIconFactor = if (variant == SongColumnVariant.CENTERED) 1f else 1.62f
+        val playIconFactor = if (variant == SongColumnVariant.CENTERED) 1f else 1.94f
+        val skipIconFactor = if (variant == SongColumnVariant.CENTERED) 1f else 1.94f
         val modeIconFactor = if (variant == SongColumnVariant.CENTERED) 1f else 1.80f
         val menu = if (variant == SongColumnVariant.CENTERED) {
             if (width <= MENU_QUERY_WIDTH_CSS_PX)
@@ -518,7 +513,8 @@ object TabletArtworkLayoutPolicy {
             lineHeight = px(metadataLine, pixelScale),
             metadataFontPx = metadataFont * pixelScale,
             artistFontPx = metadataFont * ARTIST_FONT_RATIO * pixelScale,
-            menuSize = px(menu, pixelScale),
+            menuSize = if (variant == SongColumnVariant.CENTERED) px(menu, pixelScale)
+                else minOf(px(menu, pixelScale), px(contentWidth, pixelScale) / 4),
             modeTop = px(modeTop, pixelScale),
             modeHeight = px(modeBlock, pixelScale),
             switchTop = if (switchTop < 0f) -1 else px(switchTop, pixelScale),
@@ -533,7 +529,8 @@ object TabletArtworkLayoutPolicy {
             mediaButtonSize = px(mediaButton, pixelScale),
             skipIconSize = px(SKIP_ICON_CSS_PX * mediaScale * skipIconFactor, pixelScale),
             playIconSize = px(PLAY_ICON_CSS_PX * playScale * playIconFactor, pixelScale),
-            modeIconSize = px(MODE_ICON_EM * buttonEm * mediaScale * modeIconFactor, pixelScale),
+            modeIconSize = minOf(px(MODE_ICON_EM * buttonEm * mediaScale * modeIconFactor, pixelScale),
+                if (variant == SongColumnVariant.CENTERED) Int.MAX_VALUE else px(contentWidth, pixelScale) / 4),
             transportSpreadWidth = if (variant == SongColumnVariant.COVER_LEFT_SWITCHER)
                 px(if (tuning != null && tuning.transportSpreadCss > 0f) tuning.transportSpreadCss
                     else coverSize * 3f / 2f, pixelScale) else 0,

@@ -30,6 +30,7 @@ import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
 import dev.amenhancer.module.hook.FragmentPlayerBackgroundRecovery
 import dev.amenhancer.module.hook.ModernXposedRuntime
+import dev.amenhancer.module.hook.TabletArtworkLayoutPolicy
 import java.util.Collections
 import java.util.IdentityHashMap
 import kotlin.math.abs
@@ -84,7 +85,8 @@ internal class SplitScreenSession(
     private val dividerWidthPx: Int = (2f * density).roundToInt().coerceAtLeast(2)
     private val handleHitWidthPx: Int = (20f * density).roundToInt().coerceAtLeast(18)
     private val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-    private val dragState = SplitDragStateMachine(loadPersistedRatio())
+    private var browsePercent = TabletArtworkLayoutPolicy.layout.browsePercent
+    private var dragState = SplitDragStateMachine(loadPersistedRatio())
 
     private val savedLayouts = IdentityHashMap<View, SavedLayout>()
     private val savedPresentations = IdentityHashMap<View, SavedPresentation>()
@@ -669,6 +671,12 @@ internal class SplitScreenSession(
             return true
         }
 
+        val requested = TabletArtworkLayoutPolicy.layout.browsePercent
+        if (requested != browsePercent && !dragState.isDragging && !transitioning) {
+            browsePercent = requested
+            inMemoryRatio = null
+            dragState = SplitDragStateMachine(loadPersistedRatio())
+        }
         val bounds = SplitRatioPolicy.computeBounds(width, dividerWidthPx, dragState.committedRatio)
 
         // Always keep coordinator background clear & mini/scrim views suppressed so left pane never turns black.
@@ -1513,6 +1521,7 @@ internal class SplitScreenSession(
 
     private fun loadPersistedRatio(): Float {
         inMemoryRatio?.let { return SplitRatioPolicy.clampRatio(it) }
+        if (browsePercent != 0) return browsePercent / 100f
         if (prefs.contains(KEY_RATIO)) {
             val saved = SplitRatioPolicy.clampRatio(prefs.getFloat(KEY_RATIO, SplitRatioPolicy.DEFAULT_RATIO))
             inMemoryRatio = saved

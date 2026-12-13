@@ -555,7 +555,7 @@ internal class TabletSongColumnLayout(
             // size, padding, minimums, font, drawable, alpha and state binding.
         }
         val mediaHeight = (g.mediaHeight - extra).coerceAtLeast(0)
-        val button = minOf(g.mediaButtonSize, mediaHeight)
+        val button = minOf(g.mediaButtonSize, mediaHeight, columnWidth / 3)
         // Transport buttons: previous at far left, play/pause centered, next at far right.
         listOf("previous_rewind", "play_pause", "next_fast_forward").forEachIndexed { index, name ->
             (find(controls, name) as? ImageView)?.let { view ->
@@ -570,7 +570,7 @@ internal class TabletSongColumnLayout(
                 // SVG extent (skip path uses 80/134 of its box; Apple's uses 39/40).
                 val glyph = if (name == "play_pause") g.playIconSize
                     else (g.skipIconSize * (80f / 134f) / (39f / 40f)).roundToInt()
-                properties(view).image(glyph)
+                properties(view).image(minOf(glyph, button))
             }
         }
     }
@@ -625,7 +625,7 @@ internal class TabletSongColumnLayout(
         if (variant == SongColumnVariant.COVER_LEFT_SWITCHER) {
             // TV reference bottom row: 3 large round icon buttons [翻译] [歌词] [播放列表]
             if (g.switchTop >= 0) {
-                val btnSize = minOf(g.switchHeight, dp(54f))
+                val btnSize = minOf(g.switchHeight, dp(54f), g.contentWidth / 3)
                 val barTop = insetTop + g.switchTop + (g.switchHeight - btnSize) / 2
                 val btnCount = 3
                 val btnSpacing = (g.contentWidth - btnSize * btnCount) / (btnCount + 1)
@@ -636,8 +636,10 @@ internal class TabletSongColumnLayout(
                 val xQueue = g.contentLeft + btnSpacing * 3 + btnSize * 2
 
                 place(switchTranslate, xTranslate, btnY, btnSize, btnSize)
-                place(switchLyrics, xLyrics, btnY, btnSize, btnSize)
-                place(switchQueue, xQueue, btnY, btnSize, btnSize)
+                val inset = (btnSize * 0.10f).roundToInt()
+                val compactSize = btnSize - 2 * inset
+                place(switchLyrics, xLyrics + inset, btnY + inset, compactSize, compactSize)
+                place(switchQueue, xQueue + inset, btnY + inset, compactSize, compactSize)
 
                 switchTranslate.isEnabled = interactive
                 switchLyrics.isEnabled = interactive

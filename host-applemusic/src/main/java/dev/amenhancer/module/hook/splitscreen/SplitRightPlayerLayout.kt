@@ -283,7 +283,7 @@ internal class SplitRightPlayerLayout(
                     placeInConstraintParent(btn, bx, btnY, btnSize, btnSize)
                     btn.visibility = View.VISIBLE
                     if (btn.alpha < 0.99f) btn.alpha = 1f
-                    val iconPad = (btnSize * 0.14f).roundToInt()
+                    val iconPad = (btnSize * 0.07f).roundToInt()
                     btn.setPadding(iconPad, iconPad, iconPad, iconPad)
                     (btn as? ImageView)?.scaleType = ImageView.ScaleType.FIT_CENTER
                 }

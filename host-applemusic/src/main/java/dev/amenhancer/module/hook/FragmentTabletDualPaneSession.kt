@@ -460,6 +460,8 @@ internal class FragmentTabletDualPaneSession(val controller: Any, val root: View
         } catch (error: Throwable) { pending = false; closing = false; throw error }
     }
 
+    private var appliedLayout: WideLayout? = null
+
     override fun onPreDraw(): Boolean {
         if (destroyed || !installed || closing) return true
         try {
@@ -478,6 +480,12 @@ internal class FragmentTabletDualPaneSession(val controller: Any, val root: View
                 songColumn?.fullscreen(false)
                 root.post { restore() }
                 return true
+            }
+            val requested = TabletArtworkLayoutPolicy.layout
+            if (appliedLayout != requested && player.width > 0) {
+                appliedLayout = requested
+                layoutPanes(player.width)
+                player.requestLayout()
             }
             if (UltrawideSplitModeState.isFullscreenFromSplit(root)) {
                 slide = 1f

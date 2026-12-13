@@ -133,6 +133,7 @@ class HookEntry : XposedModule() {
                         if (!isTargetMainProcess(application)) return
                         val config = embeddedConfig ?: return
                         if (!initializationStarted.compareAndSet(false, true)) return
+                        application.registerActivityLifecycleCallbacks(LayoutRefresh)
                         runCatching {
                             FeatureInstallation.installEmbedded(
                                 config = config,

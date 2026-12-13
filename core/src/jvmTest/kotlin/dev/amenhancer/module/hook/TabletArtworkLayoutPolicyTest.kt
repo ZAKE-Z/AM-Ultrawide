@@ -6,6 +6,36 @@ import org.junit.Test
 
 class TabletArtworkLayoutPolicyTest {
     @Test
+    fun adjustableColumnsKeepBothGapsAndRoomForActions() {
+        val previous = TabletArtworkLayoutPolicy.layout
+        try {
+            for (width in listOf(1280, 1920, 2780)) {
+                for (percent in 50..68) for (gap in 0..8) for (left in 0..10) {
+                    val settings = WideLayout(65, percent, gap, left)
+                    TabletArtworkLayoutPolicy.layout = settings
+                    val variant = SongColumnVariant.COVER_LEFT_SWITCHER
+                    val geometry = requireNotNull(TabletArtworkLayoutPolicy.songColumn(width, 720, 1f, variant = variant))
+                    val lyricsStart = width * TabletArtworkLayoutPolicy.songWidthFraction(variant)
+                    val expected = width * gap / 100f
+                    assertEquals(width * settings.leftFraction, geometry.coverLeft.toFloat(), 1f)
+                    assertEquals(expected, (geometry.contentLeft - geometry.coverLeft - geometry.coverSize).toFloat(), 2f)
+                    assertEquals(expected, lyricsStart - geometry.contentLeft - geometry.contentWidth, 2f)
+                    org.junit.Assert.assertTrue(geometry.contentWidth >= 4 * geometry.menuSize)
+                    org.junit.Assert.assertTrue(geometry.menuSize > 0 && geometry.coverSize > 0)
+                }
+            }
+        } finally {
+            TabletArtworkLayoutPolicy.layout = previous
+        }
+    }
+
+    @Test
+    fun invalidPreferencesCannotCollapsePanes() {
+        assertEquals(WideLayout(0, 50, 8, 10), WideLayout(99, -1, 50, 12).normalized())
+        assertEquals(WideLayout(72, 68, 0), WideLayout(72, 100, -1).normalized())
+    }
+
+    @Test
     fun landscapeTypographyAndGeometryDoNotChangeWithDisplayDensity() {
         for ((width, height) in listOf(1800 to 720, 2780 to 1264, 1280 to 800, 1920 to 1080)) {
             val reference = requireNotNull(TabletArtworkLayoutPolicy.songColumn(width, height, 1f,

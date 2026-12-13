@@ -27,6 +27,7 @@ import android.widget.Toast
 import dev.amenhancer.module.BuildConfig
 import dev.amenhancer.module.ModuleConstants
 import dev.amenhancer.module.hook.CarDpiHook
+import dev.amenhancer.module.hook.WideLayout
 import io.github.libxposed.service.XposedService
 import io.github.libxposed.service.XposedServiceHelper
 
@@ -40,6 +41,9 @@ class SettingsActivity : Activity() {
     private var xposedService: XposedService? = null
 
     private lateinit var statusBadge: TextView
+    private var wideLayout = WideLayout()
+    private lateinit var layoutStatus: TextView
+    private val layoutControls = mutableListOf<() -> Unit>()
     private lateinit var enabledSwitch: Switch
     private lateinit var dpiReadout: TextView
     private lateinit var dpiSeekBar: SeekBar
@@ -61,6 +65,13 @@ class SettingsActivity : Activity() {
             runOnUiThread {
                 if (isFinishing || isDestroyed) return@runOnUiThread
                 if (remote != null) {
+                    if (localPrefs.contains(CarDpiHook.KEY_BROWSE)) {
+                        saveLayout()
+                    } else if (remote.contains(CarDpiHook.KEY_BROWSE)) {
+                        wideLayout = CarDpiHook.readLayout(remote)
+                        localPrefs.edit().putLayout().apply()
+                    }
+                    layoutControls.forEach { it() }
                     if (remote.contains(CarDpiHook.KEY_CAR_DPI_VALUE) ||
                         remote.contains(CarDpiHook.KEY_CAR_DPI_ENABLED)
                     ) {
@@ -97,6 +108,7 @@ class SettingsActivity : Activity() {
         isDark = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
             Configuration.UI_MODE_NIGHT_YES
         localPrefs = getSharedPreferences(CarDpiHook.REMOTE_PREFS_GROUP, MODE_PRIVATE)
+        wideLayout = CarDpiHook.readLayout(localPrefs)
         currentEnabled = localPrefs.getBoolean(CarDpiHook.KEY_CAR_DPI_ENABLED, true)
         currentDpi = CarDpiHook.normalizeCarDpi(
             localPrefs.getInt(CarDpiHook.KEY_CAR_DPI_VALUE, CarDpiHook.DEFAULT_CAR_DPI),
@@ -137,7 +149,7 @@ class SettingsActivity : Activity() {
             typeface = Typeface.DEFAULT_BOLD
         }
         val subtitle = TextView(this).apply {
-            text = "版本 ${BuildConfig.VERSION_NAME} · 投屏 DPI 独立控制面板"
+            text = "版本 ${BuildConfig.VERSION_NAME} · 横屏布局与投屏 DPI"
             setTextColor(textSecondary)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
             setPadding(0, dp(4), 0, dp(12))
@@ -155,7 +167,67 @@ class SettingsActivity : Activity() {
             },
         )
 
-        // Card 1: Carlink / Non-default Display DPI
+        val layoutCard = makeCard(cardColor)
+        fun label(value: String, heading: Boolean = false) = TextView(this).apply {
+            text = value
+            setTextColor(if (heading) textPrimary else textSecondary)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, if (heading) 16f else 14f)
+            if (heading) typeface = Typeface.DEFAULT_BOLD
+            setPadding(0, dp(8), 0, dp(4))
+            layoutCard.addView(this)
+        }
+        fun slider(limit: Int, position: () -> Int, caption: () -> String, change: (Int) -> Unit) {
+            val readout = label(caption())
+            val bar = SeekBar(this).apply {
+                max = limit
+                minimumHeight = dp(44)
+                progress = position()
+                contentDescription = caption()
+                setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                    override fun onProgressChanged(bar: SeekBar, value: Int, fromUser: Boolean) {
+                        if (!fromUser) return
+                        change(value)
+                        readout.text = caption()
+                        bar.contentDescription = caption()
+                        if (!bar.isPressed) saveLayout()
+                    }
+                    override fun onStartTrackingTouch(bar: SeekBar) = Unit
+                    override fun onStopTrackingTouch(bar: SeekBar) = saveLayout()
+                })
+            }
+            layoutCard.addView(bar)
+            layoutControls.add {
+                bar.progress = position()
+                readout.text = caption()
+                bar.contentDescription = caption()
+            }
+        }
+        label("横屏布局", true)
+        slider(23, { (wideLayout.browsePercent - 49).coerceAtLeast(0) }, {
+            if (wideLayout.browsePercent == 0) "搜索与浏览 · 记住上次拖动位置"
+            else "搜索与浏览 ${wideLayout.browsePercent}%  ·  播放 ${100 - wideLayout.browsePercent}%"
+        }) { wideLayout = wideLayout.copy(browsePercent = if (it == 0) 0 else it + 49) }
+        slider(18, { wideLayout.songPercent - 50 }, {
+            "全屏：封面与播控 ${wideLayout.songPercent}%  ·  歌词 ${100 - wideLayout.songPercent}%"
+        }) { wideLayout = wideLayout.copy(songPercent = it + 50) }
+        slider(8, { wideLayout.gapPercent }, { "全屏：每处栏间距为屏宽的 ${wideLayout.gapPercent}%" }) {
+            wideLayout = wideLayout.copy(gapPercent = it)
+        }
+        slider(10, { wideLayout.leftPercent }, { "全屏：封面左边距为屏宽的 ${wideLayout.leftPercent}%" }) {
+            wideLayout = wideLayout.copy(leftPercent = it)
+        }
+        label("第一项调整分屏，最左端记住拖动位置。其余三项仅影响全屏播放器。修改后切回 Apple Music 查看。")
+        layoutStatus = label("")
+        layoutCard.addView(Button(this).apply {
+            text = "恢复默认布局"
+            setOnClickListener {
+                wideLayout = WideLayout()
+                layoutControls.forEach { it() }
+                saveLayout()
+            }
+        })
+        container.addView(layoutCard, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(16) })
+
         val dpiCard = makeCard(cardColor)
         val switchRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -448,6 +520,31 @@ class SettingsActivity : Activity() {
                 "已本地保存 DPI：$currentDpi（等待 LSPosed/Vector 激活后同步）"
             }
             Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun SharedPreferences.Editor.putLayout() =
+        putInt(CarDpiHook.KEY_BROWSE, wideLayout.browsePercent)
+            .putInt(CarDpiHook.KEY_SONG, wideLayout.songPercent)
+            .putInt(CarDpiHook.KEY_GAP, wideLayout.gapPercent)
+            .putInt(CarDpiHook.KEY_LEFT, wideLayout.leftPercent)
+
+    private fun saveLayout() {
+        localPrefs.edit().putLayout().apply()
+        runCatching { remotePrefs?.edit()?.putLayout()?.apply() }
+        updateLayoutStatus()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        updateLayoutStatus()
+    }
+
+    private fun updateLayoutStatus() {
+        layoutStatus.text = when {
+            !localPrefs.contains(CarDpiHook.KEY_BROWSE) -> "当前使用默认布局"
+            localPrefs.getString("layout_read", null) == wideLayout.toString() -> "Apple Music 已读取当前布局"
+            else -> "已保存 · 尚未收到 Apple Music 直接读取确认"
         }
     }
 

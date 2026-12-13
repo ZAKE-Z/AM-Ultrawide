@@ -13,6 +13,11 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.AppleMusicEnhancer">
 
+        <provider
+            android:name=".ui.LayoutProvider"
+            android:authorities="${applicationId}.layout"
+            android:exported="true" />
+
         <activity
             android:name="dev.amenhancer.module.ui.SettingsActivity"
             android:exported="true"

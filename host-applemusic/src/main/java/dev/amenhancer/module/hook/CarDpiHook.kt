@@ -24,6 +24,15 @@ object CarDpiHook {
     const val REMOTE_PREFS_GROUP = "ampp_car_display_prefs"
     const val KEY_CAR_DPI_ENABLED = "car_dpi_enabled"
     const val KEY_CAR_DPI_VALUE = "car_dpi_value"
+    const val KEY_BROWSE = "wide_browse_percent"
+    const val KEY_SONG = "wide_song_percent"
+    const val KEY_GAP = "wide_gap_percent"
+    const val KEY_LEFT = "wide_left_percent"
+
+    fun readLayout(prefs: SharedPreferences): WideLayout = WideLayout(
+        prefs.getInt(KEY_BROWSE, 0), prefs.getInt(KEY_SONG, 58), prefs.getInt(KEY_GAP, 2),
+        prefs.getInt(KEY_LEFT, 3),
+    ).normalized()
     const val DEFAULT_CAR_DPI = DisplayMetrics.DENSITY_600
     const val MIN_CAR_DPI = 200
     const val MAX_CAR_DPI = 960
@@ -42,8 +51,8 @@ object CarDpiHook {
     @Volatile
     private var boundPrefs: SharedPreferences? = null
 
-    private val prefsListener = SharedPreferences.OnSharedPreferenceChangeListener { prefs, _ ->
-        reloadFromPrefs(prefs)
+    private val prefsListener = SharedPreferences.OnSharedPreferenceChangeListener { prefs, key ->
+        reloadFromPrefs(prefs, key != KEY_CAR_DPI_ENABLED && key != KEY_CAR_DPI_VALUE)
     }
 
     fun normalizeCarDpi(value: Int): Int =
@@ -62,7 +71,9 @@ object CarDpiHook {
         runCatching { prefs.registerOnSharedPreferenceChangeListener(prefsListener) }
     }
 
-    private fun reloadFromPrefs(prefs: SharedPreferences) {
+    private fun reloadFromPrefs(prefs: SharedPreferences, includeLayout: Boolean = true) {
+        if (includeLayout) runCatching { TabletArtworkLayoutPolicy.layout = readLayout(prefs) }
+            .onFailure { ModernXposedRuntime.log("Cannot read remote layout", it) }
         runCatching {
             carDpiEnabled = prefs.getBoolean(KEY_CAR_DPI_ENABLED, true)
             carDpi = normalizeCarDpi(prefs.getInt(KEY_CAR_DPI_VALUE, DEFAULT_CAR_DPI))
