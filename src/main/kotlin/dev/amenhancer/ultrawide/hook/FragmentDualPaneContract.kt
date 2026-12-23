@@ -70,7 +70,12 @@ internal class FragmentDualPaneContract(val profile: AppleMusicHostProfile, priv
         check(transactionConstructor.declaringClass == transaction && transactionConstructor.parameterTypes.contentEquals(arrayOf(manager)))
         check(callback.type == coverFrame.declaringClass && callbackOwner.type == controller)
         check(behavior.type == behaviorState.declaringClass && pane.type == state)
-        check(nativeCover.returnType == View::class.java && Modifier.isStatic(nativeCover.modifiers))
+        check(nativeCover.declaringClass == controller && nativeCover.returnType == View::class.java &&
+            if (Modifier.isStatic(nativeCover.modifiers)) {
+                nativeCover.parameterTypes.contentEquals(arrayOf(controller))
+            } else {
+                nativeCover.parameterCount == 0
+            })
         check(executeBinding.declaringClass == bindingRoot.declaringClass && bindingRoot.type == View::class.java)
         check(executeBinding.parameterTypes.isEmpty() && executeBinding.returnType == Void.TYPE)
     }

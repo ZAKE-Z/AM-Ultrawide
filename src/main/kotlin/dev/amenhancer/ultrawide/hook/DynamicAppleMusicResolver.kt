@@ -174,6 +174,12 @@ internal object DynamicAppleMusicResolver {
         val alphaGradient = loader.loadClass(AlphaGradientContract.CLASS_NAME)
         val flexboxClass = loader.loadClass(FLEXBOX_LAYOUT)
 
+        fun <T> step(name: String, block: () -> T): T = try {
+            block()
+        } catch (error: Throwable) {
+            throw IllegalStateException("$name failed: ${error.message ?: error.javaClass.simpleName}", error)
+        }
+
         // --- 1. AndroidX Fragment base, FragmentManager, FragmentTransaction ---
         val fragmentBase = walkSuperclasses(controller).first { cls ->
             cls.name.startsWith("androidx.fragment.app.") &&
@@ -187,80 +193,118 @@ internal object DynamicAppleMusicResolver {
         val fragmentDestroyViewMethod = fragmentBase.getDeclaredMethod("onDestroyView")
         val managerClass = getChildManagerMethod.returnType
 
-        val transactionClass = findBackStackRecordClass(loader, bridge, managerClass)
+        val transactionClass = step("transaction class") { findBackStackRecordClass(loader, bridge, managerClass) }
         val transactionBase = checkNotNull(transactionClass.superclass) { "Transaction superclass missing" }
-        val transactionCtor = transactionClass.getDeclaredConstructor(managerClass)
+        val transactionCtor = step("transaction constructor") { transactionClass.getDeclaredConstructor(managerClass) }
 
-        val stateSavedMethod = findFragmentManagerStateSaved(loader, bridge, managerClass)
-        val findFragmentMethod = findFragmentManagerFindByTag(loader, bridge, managerClass, fragmentBase, controller)
-        val replaceMethod = findTransactionReplace(loader, bridge, transactionBase, fragmentBase, controller)
-        val onCommitMethod = findTransactionOnCommit(loader, bridge, transactionBase)
-        val showMethod = findTransactionOp(loader, bridge, transactionClass, fragmentBase, "Cannot show Fragment", controller)
-        val removeMethod = findTransactionOp(loader, bridge, transactionClass, fragmentBase, "Cannot remove Fragment", controller)
-        val commitMethod = findTransactionCommit(loader, bridge, transactionClass)
+        val stateSavedMethod = step("fragment manager state saved") { findFragmentManagerStateSaved(loader, bridge, managerClass) }
+        val findFragmentMethod = step("fragment manager find by tag") { findFragmentManagerFindByTag(loader, bridge, managerClass, fragmentBase, controller) }
+        val replaceMethod = step("transaction replace") { findTransactionReplace(loader, bridge, transactionBase, fragmentBase, controller) }
+        val onCommitMethod = step("transaction onCommit") { findTransactionOnCommit(loader, bridge, transactionBase) }
+        val showMethod = step("transaction show") { findTransactionOp(loader, bridge, transactionClass, fragmentBase, "Cannot show Fragment", controller) }
+        val removeMethod = step("transaction remove") { findTransactionOp(loader, bridge, transactionClass, fragmentBase, "Cannot remove Fragment", controller) }
+        val commitMethod = step("transaction commit") { findTransactionCommit(loader, bridge, transactionClass) }
 
         // --- 2. PlayerMainFragment members ---
-        val paneField = controller.declaredFields.single { f ->
-            !Modifier.isStatic(f.modifiers) && f.type.isEnum &&
-                f.type.enumConstants.orEmpty().map { (it as Enum<*>).name }
-                    .containsAll(listOf("SONG", "LYRICS", "QUEUE"))
+        val paneField = step("pane field") {
+            controller.declaredFields.single { f ->
+                !Modifier.isStatic(f.modifiers) && f.type.isEnum &&
+                    f.type.enumConstants.orEmpty().map { (it as Enum<*>).name }
+                        .containsAll(listOf("SONG", "LYRICS", "QUEUE"))
+            }
         }
         val stateEnum = paneField.type
-        val fragmentAccessor = stateEnum.declaredMethods.single { m ->
-            !Modifier.isStatic(m.modifiers) && !m.isSynthetic && !m.isBridge &&
-                m.parameterCount == 0 && fragmentBase.isAssignableFrom(m.returnType)
+        val fragmentAccessor = step("pane fragment accessor") {
+            stateEnum.declaredMethods.single { m ->
+                !Modifier.isStatic(m.modifiers) && !m.isSynthetic && !m.isBridge &&
+                    m.parameterCount == 0 && fragmentBase.isAssignableFrom(m.returnType)
+            }
         }
-        val tagAccessor = stateEnum.declaredMethods.single { m ->
-            !Modifier.isStatic(m.modifiers) && !m.isSynthetic && !m.isBridge &&
-                m.parameterCount == 0 && m.returnType == String::class.java &&
-                m.name !in setOf("name", "toString")
+        val tagAccessor = step("pane tag accessor") {
+            stateEnum.declaredMethods.single { m ->
+                !Modifier.isStatic(m.modifiers) && !m.isSynthetic && !m.isBridge &&
+                    m.parameterCount == 0 && m.returnType == String::class.java &&
+                    m.name !in setOf("name", "toString")
+            }
         }
 
-        val initMethod = controller.declaredMethods.single { m ->
-            !Modifier.isStatic(m.modifiers) && !m.isSynthetic && !m.isBridge &&
-                m.returnType == Void.TYPE && m.parameterTypes.contentEquals(arrayOf(bagConfig))
+        val initMethod = step("controller initialize") {
+            controller.declaredMethods.single { m ->
+                !Modifier.isStatic(m.modifiers) && !m.isSynthetic && !m.isBridge &&
+                    m.returnType == Void.TYPE && m.parameterTypes.contentEquals(arrayOf(bagConfig))
+            }
         }
         val createViewMethod = controller.getDeclaredMethod(
             "onCreateView", LayoutInflater::class.java, ViewGroup::class.java, Bundle::class.java,
         )
-        val selectPaneMethod = controller.declaredMethods.single { m ->
-            !Modifier.isStatic(m.modifiers) && !m.isSynthetic && !m.isBridge &&
-                m.returnType == Void.TYPE && m.parameterTypes.contentEquals(arrayOf(stateEnum, Bundle::class.java))
+        val selectPaneMethod = step("controller selectPane") {
+            controller.declaredMethods.single { m ->
+                !Modifier.isStatic(m.modifiers) && !m.isSynthetic && !m.isBridge &&
+                    m.returnType == Void.TYPE && m.parameterTypes.contentEquals(arrayOf(stateEnum, Bundle::class.java))
+            }
         }
         val resumeMethod = controller.getDeclaredMethod("onResume")
         val destroyViewMethod = controller.getDeclaredMethod("onDestroyView")
         val paneBaseClass = checkNotNull(song.superclass) { "PlayerSongViewFragment superclass missing" }
         val paneViewCreatedMethod = findDeclaredInHierarchy(paneBaseClass, "onViewCreated", View::class.java, Bundle::class.java)
 
-        val behaviorField = controller.declaredFields.single { f ->
-            !Modifier.isStatic(f.modifiers) && f.type == behaviorClass
+        val behaviorField = step("behavior field") {
+            controller.declaredFields.single { f ->
+                !Modifier.isStatic(f.modifiers) && f.type == behaviorClass
+            }
         }
-        val currentItemField = controller.declaredFields.single { f ->
-            !Modifier.isStatic(f.modifiers) && f.type == baseContentItem
+        val currentItemField = step("current item field") {
+            controller.declaredFields.single { f ->
+                !Modifier.isStatic(f.modifiers) && f.type == baseContentItem
+            }
         }
-        val nativeCoverMethod = controller.declaredMethods.single { m ->
-            Modifier.isStatic(m.modifiers) && !m.isBridge &&
-                m.returnType == View::class.java && m.parameterTypes.contentEquals(arrayOf(controller))
+        val nativeCoverMethod = step("native cover accessor") {
+            controller.declaredMethods.firstOrNull { m ->
+                Modifier.isStatic(m.modifiers) && !m.isBridge &&
+                    m.returnType == View::class.java && m.parameterTypes.contentEquals(arrayOf(controller))
+            } ?: run {
+                val instanceCandidates = controller.declaredMethods.filter { m ->
+                    !Modifier.isStatic(m.modifiers) && !m.isSynthetic && !m.isBridge &&
+                        m.returnType == View::class.java && m.parameterCount == 0
+                }
+                instanceCandidates.singleOrNull() ?: run {
+                    val referenced = instanceCandidates.filter { candidate ->
+                        controller.declaredClasses.any { inner ->
+                            inner.declaredMethods.any { innerMethod ->
+                                !Modifier.isStatic(innerMethod.modifiers) && !innerMethod.isSynthetic && !innerMethod.isBridge &&
+                                    innerMethod.returnType == Void.TYPE &&
+                                    innerMethod.parameterTypes.contentEquals(arrayOf(Float::class.javaPrimitiveType)) &&
+                                    bridge.getMethodData(innerMethod)?.invokes?.any {
+                                        it.declaredClassName == controller.name && it.methodName == candidate.name
+                                    } == true
+                            }
+                        }
+                    }
+                    referenced.firstOrNull() ?: instanceCandidates.firstOrNull()
+                } ?: error("PlayerMainFragment cover accessor not found (instance candidates=${instanceCandidates.size})")
+            }
         }
 
         val (callbackField, callbackOwnerField, coverFrameMethod, resetCoverMethod) =
-            findCoverCallback(loader, bridge, controller, nativeCoverMethod)
+            step("cover callback") { findCoverCallback(loader, bridge, controller, nativeCoverMethod) }
 
-        val paneLiveDataField = findPaneLiveDataField(loader, bridge, controller, mutableLiveData, selectPaneMethod)
+        val paneLiveDataField = step("pane live data") { findPaneLiveDataField(loader, bridge, controller, mutableLiveData, selectPaneMethod) }
         val setPaneMethod = mutableLiveData.getDeclaredMethod("setValue", Any::class.java)
-        val (enteringField, transitioningField) = findTransitionBooleans(loader, bridge, controller, selectPaneMethod)
-        val lyricsVisibilityMethod = findLyricsVisibilityMethod(loader, bridge, controller, selectPaneMethod, currentItemField)
-        val refreshMethod = findRefreshMethod(loader, bridge, controller, paneField, behaviorField, selectPaneMethod, lyricsVisibilityMethod)
+        val (enteringField, transitioningField) = step("transition bools") { findTransitionBooleans(loader, bridge, controller, selectPaneMethod) }
+        val lyricsVisibilityMethod = step("lyrics visibility") { findLyricsVisibilityMethod(loader, bridge, controller, selectPaneMethod, currentItemField) }
+        val refreshMethod = step("refresh") { findRefreshMethod(loader, bridge, controller, paneField, behaviorField, selectPaneMethod, lyricsVisibilityMethod) }
 
-        val behaviorStateField = findBottomSheetStateField(loader, bridge, behaviorClass)
-        val expandedSheetTopMethod = findBottomSheetExpandedOffset(loader, bridge, behaviorClass, coverFrameMethod)
+        val behaviorStateField = step("behavior state field") { findBottomSheetStateField(loader, bridge, behaviorClass) }
+        val expandedSheetTopMethod = step("expanded sheet top") { findBottomSheetExpandedOffset(loader, bridge, behaviorClass, coverFrameMethod) }
 
-        val bindingRootField = viewDataBinding.declaredFields.single { f ->
-            !Modifier.isStatic(f.modifiers) && f.type == View::class.java
+        val bindingRootField = step("binding root field") {
+            viewDataBinding.declaredFields.single { f ->
+                !Modifier.isStatic(f.modifiers) && f.type == View::class.java
+            }
         }
-        val executeBindingMethod = findExecuteBindingMethod(loader, bridge, viewDataBinding)
-        val supportsLyricsMethod = findSupportsLyricsMethod(loader, bridge, playbackItem, controller, lyrics)
-        val offlineLyricsMethod = playbackItem.getDeclaredMethod("hasOfflineLyrics")
+        val executeBindingMethod = step("execute binding method") { findExecuteBindingMethod(loader, bridge, viewDataBinding) }
+        val supportsLyricsMethod = step("supports lyrics") { findSupportsLyricsMethod(loader, bridge, playbackItem, controller, lyrics) }
+        val offlineLyricsMethod = step("offline lyrics") { playbackItem.getDeclaredMethod("hasOfflineLyrics") }
 
         // --- 3. PlayerLyricsViewFragment & RecyclerView ---
         val lyricsCreateView = lyrics.getDeclaredMethod(
@@ -268,24 +312,36 @@ internal object DynamicAppleMusicResolver {
         )
         val lyricsResume = lyrics.getDeclaredMethod("onResume")
         val lyricsDestroyView = lyrics.getDeclaredMethod("onDestroyView")
-        val lyricsBindingField = lyrics.declaredFields.single { f ->
-            !Modifier.isStatic(f.modifiers) && viewDataBinding.isAssignableFrom(f.type)
+        val lyricsBindingField = step("lyrics binding field") {
+            lyrics.declaredFields.single { f ->
+                !Modifier.isStatic(f.modifiers) && viewDataBinding.isAssignableFrom(f.type)
+            }
         }
         val lyricsBindingClass = lyricsBindingField.type
-        val lyricsContainerField = lyricsBindingClass.declaredFields.single { f ->
-            !Modifier.isStatic(f.modifiers) && f.type == constraintLayout
+        val lyricsContainerField = step("lyrics container field") {
+            lyricsBindingClass.declaredFields.single { f ->
+                !Modifier.isStatic(f.modifiers) && f.type == constraintLayout
+            }
         }
-        val lyricsRecyclerField = lyricsBindingClass.declaredFields.single { f ->
-            !Modifier.isStatic(f.modifiers) && f.type == recyclerView
+        val lyricsRecyclerField = step("lyrics recycler field") {
+            lyricsBindingClass.declaredFields.single { f ->
+                !Modifier.isStatic(f.modifiers) && f.type == recyclerView
+            }
         }
-        val lyricsGradientsField = lyricsBindingClass.declaredFields.single { f ->
-            !Modifier.isStatic(f.modifiers) && f.type == alphaGradient
+        val lyricsGradientsField = step("lyrics gradients field") {
+            lyricsBindingClass.declaredFields.single { f ->
+                !Modifier.isStatic(f.modifiers) && f.type == alphaGradient
+            }
         }
-        val lyricsBindingContainerField = lyricsBindingClass.declaredFields.first { f ->
-            !Modifier.isStatic(f.modifiers) && f.type == FrameLayout::class.java
+        val lyricsBindingContainerField = step("lyrics binding container field") {
+            lyricsBindingClass.declaredFields.first { f ->
+                !Modifier.isStatic(f.modifiers) && f.type == FrameLayout::class.java
+            }
         }
-        val lyricsBindingControlsField = lyricsBindingClass.declaredFields.single { f ->
-            !Modifier.isStatic(f.modifiers) && viewDataBinding.isAssignableFrom(f.type)
+        val lyricsBindingControlsField = step("lyrics binding controls field") {
+            lyricsBindingClass.declaredFields.single { f ->
+                !Modifier.isStatic(f.modifiers) && viewDataBinding.isAssignableFrom(f.type)
+            }
         }
         val installedPointerField = lyrics.declaredFields.firstOrNull { f ->
             !Modifier.isStatic(f.modifiers) && !Modifier.isFinal(f.modifiers) &&
@@ -293,60 +349,78 @@ internal object DynamicAppleMusicResolver {
         }
 
         val (syncFirstField, syncSecondField, metricOffsetField, metricStartField, metricEndField) =
-            findLyricsSyncMetrics(lyrics)
-        val lyricsMetricsMethod = findLyricsMetricsMethod(loader, bridge, lyrics, syncFirstField, syncSecondField)
-        val lyricsChromeMethod = walkSuperclasses(lyrics).firstNotNullOf { cls ->
-            cls.declaredMethods.singleOrNull { m ->
-                !Modifier.isStatic(m.modifiers) && !m.isSynthetic && !m.isBridge &&
-                    m.returnType == Void.TYPE && m.parameterTypes.contentEquals(arrayOf(Int::class.javaPrimitiveType, IntArray::class.java))
+            step("lyrics sync metrics") { findLyricsSyncMetrics(lyrics) }
+        val lyricsMetricsMethod = step("lyrics metrics method") { findLyricsMetricsMethod(loader, bridge, lyrics, syncFirstField, syncSecondField) }
+        val lyricsChromeMethod = step("lyrics chrome method") {
+            walkSuperclasses(lyrics).firstNotNullOf { cls ->
+                cls.declaredMethods.singleOrNull { m ->
+                    !Modifier.isStatic(m.modifiers) && !m.isSynthetic && !m.isBridge &&
+                        m.returnType == Void.TYPE && m.parameterTypes.contentEquals(arrayOf(Int::class.javaPrimitiveType, IntArray::class.java))
+                }
             }
         }
-        val lyricsControlsMethod = findLyricsControlsMethod(loader, bridge, lyrics, lyricsBindingControlsField)
+        val lyricsControlsMethod = step("lyrics controls method") { findLyricsControlsMethod(loader, bridge, lyrics, lyricsBindingControlsField) }
 
         val (rvListenerClass, rvRegisterListener, rvListenerList, rvAttachMethod, rvDetachMethod, rvRefreshMethod) =
-            findRecyclerViewMembers(loader, bridge, recyclerView)
+            step("recycler members") { findRecyclerViewMembers(loader, bridge, recyclerView) }
 
         // --- 4. Karaoke Width ---
         val (karaokeAdapterField, karaokeAdapterClass, rvHolderClass, rvItemField, karaokeBindMethod,
             karaokeWidthField, karaokeHolderBindingClass, karaokeBindingField, karaokeBindingClass, karaokeFlexboxField) =
-            findKaraokeWidthMembers(loader, bridge, lyrics, recyclerView, viewDataBinding, flexboxClass)
+            step("karaoke width") { findKaraokeWidthMembers(loader, bridge, lyrics, recyclerView, viewDataBinding, flexboxClass) }
 
         // --- 5. Tablet Video Handoff ---
-        val videoListenerOwner = songListener.declaredFields.single { f ->
-            !Modifier.isStatic(f.modifiers) && f.type == song
+        val videoListenerOwner = step("video listener owner") {
+            songListener.declaredFields.single { f ->
+                !Modifier.isStatic(f.modifiers) && f.type == song
+            }
         }
-        val videoMetadataMethod = songListener.declaredMethods.single { m ->
-            !Modifier.isStatic(m.modifiers) && !m.isSynthetic && !m.isBridge &&
-                m.name == "onMediaMetadataChanged" && m.parameterCount == 1
+        val videoMetadataMethod = step("video metadata method") {
+            songListener.declaredMethods.single { m ->
+                !Modifier.isStatic(m.modifiers) && !m.isSynthetic && !m.isBridge &&
+                    m.name == "onMediaMetadataChanged" && m.parameterCount == 1
+            }
         }
         val videoMetadataClass = videoMetadataMethod.parameterTypes[0]
-        val videoSurfaceMethod = findSingleMethodInHierarchy(song, paneBaseClass) { m ->
-            !Modifier.isStatic(m.modifiers) && !m.isSynthetic && !m.isBridge &&
-                m.parameterCount == 0 && m.returnType == TextureView::class.java
+        val videoSurfaceMethod = step("video surface getter") {
+            findSingleMethodInHierarchy(song, paneBaseClass) { m ->
+                !Modifier.isStatic(m.modifiers) && !m.isSynthetic && !m.isBridge &&
+                    m.parameterCount == 0 && m.returnType == TextureView::class.java
+            }
         }
-        val videoUpdateSizeMethod = paneBaseClass.declaredMethods.single { m ->
-            !Modifier.isStatic(m.modifiers) && !m.isSynthetic && !m.isBridge &&
-                m.returnType == Void.TYPE &&
-                m.parameterTypes.contentEquals(arrayOf(Float::class.javaPrimitiveType, Int::class.javaPrimitiveType, Int::class.javaPrimitiveType))
+        val videoUpdateSizeMethod = step("video update size") {
+            paneBaseClass.declaredMethods.single { m ->
+                !Modifier.isStatic(m.modifiers) && !m.isSynthetic && !m.isBridge &&
+                    m.returnType == Void.TYPE &&
+                    m.parameterTypes.contentEquals(arrayOf(Float::class.javaPrimitiveType, Int::class.javaPrimitiveType, Int::class.javaPrimitiveType))
+            }
         }
-        val videoResizeMethod = paneBaseClass.declaredMethods.single { m ->
-            !Modifier.isStatic(m.modifiers) && !m.isSynthetic && !m.isBridge &&
-                m.returnType == Void.TYPE &&
-                m.parameterTypes.contentEquals(arrayOf(Boolean::class.javaPrimitiveType, Size::class.java))
+        val videoResizeMethod = step("video resize") {
+            paneBaseClass.declaredMethods.single { m ->
+                !Modifier.isStatic(m.modifiers) && !m.isSynthetic && !m.isBridge &&
+                    m.returnType == Void.TYPE &&
+                    m.parameterTypes.contentEquals(arrayOf(Boolean::class.javaPrimitiveType, Size::class.java))
+            }
         }
-        val videoSizeAnimationField = paneBaseClass.declaredFields.single { f ->
-            !Modifier.isStatic(f.modifiers) && Animator::class.java.isAssignableFrom(f.type)
+        val videoSizeAnimationField = step("video size animation field") {
+            paneBaseClass.declaredFields.single { f ->
+                !Modifier.isStatic(f.modifiers) && Animator::class.java.isAssignableFrom(f.type)
+            }
         }
-        val videoStaticBaselineField = song.declaredFields.single { f ->
-            !Modifier.isStatic(f.modifiers) && f.type == Size::class.java
+        val videoStaticBaselineField = step("video static baseline field") {
+            song.declaredFields.single { f ->
+                !Modifier.isStatic(f.modifiers) && f.type == Size::class.java
+            }
         }
-        val videoTargetSizeField = paneBaseClass.declaredFields.single { f ->
-            !Modifier.isStatic(f.modifiers) && f.type == Size::class.java
+        val videoTargetSizeField = step("video target size field") {
+            paneBaseClass.declaredFields.single { f ->
+                !Modifier.isStatic(f.modifiers) && f.type == Size::class.java
+            }
         }
-        val videoModeField = findVideoModeField(loader, bridge, paneBaseClass, videoResizeMethod, videoUpdateSizeMethod)
-        val browserMethod = findNamedMethodInHierarchyOrInterfaces(song, "getMediaBrowser")
+        val videoModeField = step("video mode field") { findVideoModeField(loader, bridge, paneBaseClass, videoResizeMethod, videoUpdateSizeMethod) }
+        val browserMethod = step("media browser getter") { findNamedMethodInHierarchyOrInterfaces(song, "getMediaBrowser") }
         val (videoSizeMethod, videoWidthField, videoHeightField) =
-            findMediaBrowserVideoSize(loader, bridge, browserMethod.returnType)
+            step("media browser video size") { findMediaBrowserVideoSize(loader, bridge, browserMethod.returnType) }
 
         // --- 6. Optional Song Layout (1606-column) ---
         val songLayoutJson = runCatching {
@@ -829,9 +903,10 @@ internal object DynamicAppleMusicResolver {
             .mapNotNull { boolFields[it.field.fieldName] }
             .distinct()
         val combined = (writtenInSelect + innerWrites).distinct()
-        if (combined.size >= 2) return combined[0] to combined[1]
         val j = boolFields["j"]
         val k = boolFields["k"]
+        if (j != null && k != null && j in combined && k in combined) return j to k
+        if (combined.size >= 2) return combined[0] to combined[1]
         if (j != null && k != null) return j to k
         val all = boolFields.values.toList()
         check(all.size >= 2) { "PlayerMainFragment transition boolean fields missing" }
@@ -887,7 +962,8 @@ internal object DynamicAppleMusicResolver {
             m to score
         }.sortedByDescending { it.second }
         scored.firstOrNull()?.let { return it.first }
-        return candidates.firstOrNull { it.name == "r1" }
+        return candidates.firstOrNull { it.name == "r1" || it.name == "s1" }
+            ?: candidates.firstOrNull()
             ?: error("PlayerMainFragment refresh() method not found")
     }
 
@@ -898,8 +974,21 @@ internal object DynamicAppleMusicResolver {
                 ?.firstOrNull { it.usingType.isRead() && it.field.declaredClassName == behaviorClass.name && it.field.typeName == "int" }
             if (readField != null) return readField.field.getFieldInstance(loader)
         }
-        // Check setStateInternal / setState using standard Material BottomSheetBehavior exception strings
         val behaviorData = bridge.getClassData(behaviorClass)
+        // setStateInternal(int): the void(int) method that writes the behavior's state int field.
+        val stateWriter = behaviorData?.methods?.firstOrNull { m ->
+            !Modifier.isStatic(m.modifiers) && m.paramCount == 1 && m.returnTypeName == "void" &&
+                m.usingFields.any {
+                    it.usingType.isWrite() && it.field.declaredClassName == behaviorClass.name && it.field.typeName == "int"
+                }
+        }
+        val writtenBySetter = stateWriter?.usingFields
+            ?.firstOrNull {
+                it.usingType.isWrite() && it.field.declaredClassName == behaviorClass.name && it.field.typeName == "int"
+            }
+            ?.field?.getFieldInstance(loader)
+        if (writtenBySetter != null) return writtenBySetter
+        // Check setStateInternal / setState using standard Material BottomSheetBehavior exception strings
         val stateSetter = behaviorData?.methods?.firstOrNull { m ->
             m.usingStrings.any { s ->
                 s.contains("STATE_HALF_EXPANDED") || s.contains("Illegal state argument") || s.contains("Cannot set state")
@@ -911,7 +1000,7 @@ internal object DynamicAppleMusicResolver {
                 ?.firstOrNull { it.field.declaredClassName == behaviorClass.name && it.field.typeName == "int" }
         if (written != null) return written.field.getFieldInstance(loader)
         // Fallback: check known field name if int
-        for (known in listOf("n0", "o0", "m0", "L", "state")) {
+        for (known in listOf("n0", "h0", "o0", "m0", "L", "state")) {
             runCatching { behaviorClass.getDeclaredField(known) }.getOrNull()
                 ?.takeIf { it.type == Int::class.javaPrimitiveType }
                 ?.let { return it }
@@ -934,13 +1023,18 @@ internal object DynamicAppleMusicResolver {
             ?.flatMap { it.invokes }
             ?.filter { it.declaredClassName == behaviorClass.name && it.paramCount == 0 && it.returnTypeName == "int" }
         callbackClassInvokes?.firstOrNull()?.let { return it.getMethodInstance(loader) }
-        // Fallback: BottomSheetBehavior.getExpandedOffset() calls Math.max(int, int)
-        val byMathMax = bridge.getClassData(behaviorClass)?.methods?.firstOrNull { m ->
+        // Fallback: BottomSheetBehavior.getExpandedOffset() calls Math.max(int, int).
+        // Prefer the simple max-only accessor over clamped variants that also call Math.min.
+        val intGetters = bridge.getClassData(behaviorClass)?.methods?.filter { m ->
             !Modifier.isStatic(m.modifiers) && m.paramCount == 0 && m.returnTypeName == "int" &&
                 m.invokes.any { it.declaredClassName == "java.lang.Math" && it.methodName == "max" }
-        }
+        }.orEmpty()
+        val byMathMax = intGetters.firstOrNull { m ->
+            m.invokes.none { it.declaredClassName == "java.lang.Math" && it.methodName == "min" }
+        } ?: intGetters.firstOrNull()
         if (byMathMax != null) return byMathMax.getMethodInstance(loader)
-        return behaviorClass.getDeclaredMethod("F")
+        return runCatching { behaviorClass.getDeclaredMethod("F") }.getOrNull()
+            ?: error("BottomSheetBehavior expanded offset getter not found")
     }
 
     private fun findExecuteBindingMethod(loader: ClassLoader, bridge: DexKitBridge, viewDataBinding: Class<*>): Method {
@@ -966,7 +1060,6 @@ internal object DynamicAppleMusicResolver {
         lyrics: Class<*>,
     ): Method {
         val candidates = bridge.findMethod {
-            searchPackages("com.apple.android.music.player")
             matcher {
                 modifiers(Modifier.STATIC)
                 returnType("boolean")
@@ -1023,7 +1116,7 @@ internal object DynamicAppleMusicResolver {
                 .filter { it.field.declaredClassName == lyrics.name }
                 .map { it.field.fieldName }.toSet()
             syncFirst.name in fields || syncSecond.name in fields
-        } ?: candidates.firstOrNull { it.name == "W1" }
+        } ?: candidates.firstOrNull { it.name == "X1" || it.name == "W1" }
             ?: error("PlayerLyricsViewFragment metrics() method not found")
     }
 
@@ -1037,12 +1130,15 @@ internal object DynamicAppleMusicResolver {
             !Modifier.isStatic(m.modifiers) && !m.isSynthetic && !m.isBridge &&
                 m.parameterCount == 0 && m.returnType == View::class.java && m.name != "getView"
         }
-        return candidates.firstOrNull { m ->
+        val usingControls = candidates.filter { m ->
             bridge.getMethodData(m)?.usingFields?.any {
                 it.field.declaredClassName == bindingControlsField.declaringClass.name &&
                     it.field.fieldName == bindingControlsField.name
             } == true
-        } ?: candidates.firstOrNull { it.name == "S1" }
+        }
+        return usingControls.firstOrNull { it.name == "S1" }
+            ?: usingControls.firstOrNull()
+            ?: candidates.firstOrNull { it.name == "S1" }
             ?: candidates.firstOrNull()
             ?: error("PlayerLyricsViewFragment controls() method not found")
     }
@@ -1123,6 +1219,13 @@ internal object DynamicAppleMusicResolver {
         val flexboxField: Field,
     )
 
+    private data class AdapterCandidate(
+        val field: Field,
+        val adapterClass: Class<*>,
+        val bindMethod: Method,
+        val score: Int,
+    )
+
     private fun findKaraokeWidthMembers(
         loader: ClassLoader,
         bridge: DexKitBridge,
@@ -1131,84 +1234,164 @@ internal object DynamicAppleMusicResolver {
         viewDataBinding: Class<*>,
         flexboxClass: Class<*>,
     ): KaraokeWidthMembers {
-        // RecyclerView.ViewHolder: static inner class with a public final View field (itemView)
-        val holderClass = recyclerView.declaredClasses.single { cls ->
+        // RecyclerView.ViewHolder: inner class with a public final View field (itemView)
+        val holderClass = recyclerView.declaredClasses.singleOrNull { cls ->
             !cls.isInterface && !View::class.java.isAssignableFrom(cls) &&
                 cls.declaredFields.any { f ->
                     Modifier.isPublic(f.modifiers) && Modifier.isFinal(f.modifiers) && f.type == View::class.java
                 }
-        }
+        } ?: error("RecyclerView ViewHolder class not found")
         val itemField = holderClass.declaredFields.first { f ->
             Modifier.isPublic(f.modifiers) && Modifier.isFinal(f.modifiers) && f.type == View::class.java
         }
         // RecyclerView.Adapter: abstract inner class with abstract (ViewHolder, int) -> void
-        val adapterBase = recyclerView.declaredClasses.single { cls ->
+        val adapterBase = recyclerView.declaredClasses.singleOrNull { cls ->
             !cls.isInterface && Modifier.isAbstract(cls.modifiers) &&
                 cls.declaredMethods.any { m ->
                     Modifier.isAbstract(m.modifiers) && m.returnType == Void.TYPE &&
                         m.parameterTypes.contentEquals(arrayOf(holderClass, Int::class.javaPrimitiveType))
                 }
-        }
-        val adapterField = lyrics.declaredFields.single { f ->
-            !Modifier.isStatic(f.modifiers) && adapterBase.isAssignableFrom(f.type)
-        }
-        val adapterClass = adapterField.type
-        val bindMethod = adapterClass.declaredMethods.single { m ->
-            !Modifier.isStatic(m.modifiers) && !m.isSynthetic && !m.isBridge &&
-                m.returnType == Void.TYPE &&
-                m.parameterTypes.contentEquals(arrayOf(holderClass, Int::class.javaPrimitiveType))
-        }
+        } ?: error("RecyclerView Adapter base class not found")
 
-        // Binding class containing FullWidthAlphaGradientFlexboxLayout
-        val bindingClassData = bridge.findClass {
+        // ViewBinding classes carrying FullWidthAlphaGradientFlexboxLayout (line + word adapters may both have one).
+        val bindingClasses = bridge.findClass {
             matcher {
                 superClass(viewDataBinding.name)
                 addField { type(flexboxClass.name) }
             }
-        }.singleOrNull() ?: error("Karaoke ViewDataBinding containing FullWidthAlphaGradientFlexboxLayout not found")
-        val bindingClass = bindingClassData.getInstance(loader)
-        val flexboxField = bindingClass.declaredFields.single { f ->
-            !Modifier.isStatic(f.modifiers) && f.type == flexboxClass
         }
+        check(bindingClasses.isNotEmpty()) { "Karaoke ViewDataBinding containing FullWidthAlphaGradientFlexboxLayout not found" }
+        val bindingNames = bindingClasses.map { it.name }.toSet()
 
-        // Holder binding subclass: extends ViewHolder, has field of type ViewDataBinding, referenced in adapterClass
-        val adapterData = bridge.getClassData(adapterClass)
-        val holderCandidates = bridge.findClass {
-            searchPackages("com.apple.android.music.player")
-            matcher {
-                superClass(holderClass.name)
-                addField { type(viewDataBinding.name) }
+        // The lyrics fragment owns several adapters (lines/translations/words). The karaoke one is the
+        // adapter whose methods bind a flexbox-containing ViewDataBinding.
+        val adapterFields = lyrics.declaredFields.filter { f ->
+            !Modifier.isStatic(f.modifiers) && adapterBase.isAssignableFrom(f.type) &&
+                !Modifier.isAbstract(f.type.modifiers)
+        }.ifEmpty {
+            lyrics.declaredFields.filter { f -> !Modifier.isStatic(f.modifiers) && adapterBase.isAssignableFrom(f.type) }
+        }
+        val adapterCandidates = adapterFields.mapNotNull { field ->
+            val cls = field.type
+            val bind = cls.declaredMethods.singleOrNull { m ->
+                !Modifier.isStatic(m.modifiers) && !m.isSynthetic && !m.isBridge &&
+                    m.returnType == Void.TYPE &&
+                    m.parameterTypes.contentEquals(arrayOf(holderClass, Int::class.javaPrimitiveType))
+            } ?: return@mapNotNull null
+            val data = bridge.getClassData(cls)
+            val score = data?.methods.orEmpty().sumOf { m ->
+                m.usingFields.count { u ->
+                    u.field.declaredClassName in bindingNames || u.field.typeName == flexboxClass.name
+                } + m.invokes.count { it.declaredClassName in bindingNames }
             }
+            AdapterCandidate(field, cls, bind, score)
         }
-        val bindUsedFields = bridge.getMethodData(bindMethod)?.usingFields.orEmpty()
-        val holderBindingClassData = holderCandidates.firstOrNull { candidate ->
-            bindUsedFields.any { it.field.declaredClassName == candidate.name && it.field.typeName == viewDataBinding.name }
-        } ?: holderCandidates.singleOrNull()
-            ?: error("Karaoke ViewHolder binding class not found")
-        val holderBindingClass = holderBindingClassData.getInstance(loader)
-        val bindingField = holderBindingClass.declaredFields.single { f ->
-            !Modifier.isStatic(f.modifiers) && f.type == viewDataBinding
-        }
+        check(adapterCandidates.isNotEmpty()) { "Karaoke adapter with (ViewHolder,int) bind method not found" }
+        val chosenAdapter = adapterCandidates.maxByOrNull { it.score }?.takeIf { it.score > 0 }
+            ?: adapterCandidates.singleOrNull()
+            ?: error("Karaoke adapter cannot be identified among ${adapterObjects(lyrics, adapterBase)}")
+        val adapterField = chosenAdapter.field
+        val adapterClass = chosenAdapter.adapterClass
+        val bindMethod = chosenAdapter.bindMethod
+        val adapterData = bridge.getClassData(adapterClass)
 
-        // Width int field on adapterClass: read/written inside bindMethod or other adapter methods referencing bindingClass/flexbox
+        // Pick the binding class actually consumed by the chosen adapter (the other flexbox binding may be mini-player).
+        val scoredBindings = bindingClasses.map { data ->
+            val refs = adapterData?.methods.orEmpty().sumOf { m ->
+                m.usingFields.count { it.field.declaredClassName == data.name } +
+                    m.invokes.count { it.declaredClassName == data.name }
+            }
+            data to refs
+        }
+        val bindingClassData = scoredBindings.filter { it.second > 0 }.maxByOrNull { it.second }?.first
+            ?: bindingClasses.singleOrNull()
+            ?: error("Karaoke binding class cannot be identified among ${bindingClasses.map { it.name }}")
+        val bindingClass = bindingClassData.getInstance(loader)
+        val flexboxFields = bindingClass.declaredFields
+            .filter { !Modifier.isStatic(it.modifiers) && it.type == flexboxClass }
+            .associateBy { it.name }
+        check(flexboxFields.isNotEmpty()) { "Karaoke binding ${bindingClass.name} has no flexbox field" }
+
+        // Holder binding subclass: extends ViewHolder and declares the ViewDataBinding field read by bind().
+        val bindData = bridge.getMethodData(bindMethod)
+        val holderBindingFromBind = bindData?.usingFields.orEmpty().firstNotNullOfOrNull { usage ->
+            val ref = usage.field
+            if (ref.typeName != viewDataBinding.name || ref.declaredClassName == lyrics.name) return@firstNotNullOfOrNull null
+            val owner = runCatching { loader.loadClass(ref.declaredClassName) }.getOrNull() ?: return@firstNotNullOfOrNull null
+            if (!holderClass.isAssignableFrom(owner)) return@firstNotNullOfOrNull null
+            val field = runCatching { owner.getDeclaredField(ref.fieldName) }.getOrNull() ?: return@firstNotNullOfOrNull null
+            if (field.type != viewDataBinding) return@firstNotNullOfOrNull null
+            owner to field
+        }
+        val holderBindingFallback = if (holderBindingFromBind == null) {
+            val candidates = bridge.findClass {
+                matcher {
+                    superClass(holderClass.name)
+                    addField { type(viewDataBinding.name) }
+                }
+            }
+            val holderNamesFromAdapter = adapterData?.methods.orEmpty()
+                .flatMap { it.usingFields }
+                .filter { it.field.typeName == viewDataBinding.name }
+                .map { it.field.declaredClassName }
+                .toSet()
+            val data = candidates.firstOrNull { it.name in holderNamesFromAdapter }
+                ?: candidates.singleOrNull()
+                ?: error("Karaoke ViewHolder binding class not found")
+            val owner = data.getInstance(loader)
+            val field = owner.declaredFields.single { !Modifier.isStatic(it.modifiers) && it.type == viewDataBinding }
+            owner to field
+        } else {
+            holderBindingFromBind
+        }
+        val holderBindingClass = holderBindingFallback.first
+        val bindingField = holderBindingFallback.second
+
         val intFields = adapterClass.declaredFields
             .filter { !Modifier.isStatic(it.modifiers) && it.type == Int::class.javaPrimitiveType }
             .associateBy { it.name }
-        val widthField = bindUsedFields
-            .firstOrNull { it.field.declaredClassName == adapterClass.name && it.field.typeName == "int" && it.field.fieldName in intFields }
+        val adapterMethods = adapterData?.methods.orEmpty()
+        // Native adapter measure method walks from the flexbox row up to itemView and writes the
+        // effective line width int. This distinguishes the karaoke width field from cached widths.
+        val widthInitMethod = adapterMethods.firstOrNull { m ->
+            val fields = m.usingFields
+            fields.any { it.field.declaredClassName == adapterClass.name && it.field.typeName == "int" } &&
+                fields.any { it.field.declaredClassName == bindingClass.name && it.field.typeName == flexboxClass.name } &&
+                (m.invokes.any { it.methodName == "getParent" } ||
+                    (m.invokes.any { it.methodName == "getWidth" } && m.invokes.any { it.methodName == "getLayoutParams" }))
+        } ?: adapterMethods.firstOrNull { m ->
+            val fields = m.usingFields
+            fields.any { it.field.declaredClassName == adapterClass.name && it.field.typeName == "int" } &&
+                fields.any { it.field.declaredClassName == bindingClass.name && it.field.typeName == flexboxClass.name }
+        }
+        val initFields = widthInitMethod?.usingFields.orEmpty()
+        val widthField = initFields
+            .filter { it.field.declaredClassName == adapterClass.name && it.field.typeName == "int" && it.field.fieldName in intFields }
+            .let { usages -> usages.firstOrNull { it.usingType.isWrite() } ?: usages.firstOrNull() }
             ?.let { intFields[it.field.fieldName] }
-            ?: adapterData?.methods?.flatMap { it.usingFields }
-                ?.firstOrNull { it.usingType.isWrite() && it.field.declaredClassName == adapterClass.name && it.field.typeName == "int" && it.field.fieldName in intFields }
+            ?: bindData?.usingFields.orEmpty()
+                .firstOrNull { it.field.declaredClassName == adapterClass.name && it.field.typeName == "int" && it.field.fieldName in intFields }
                 ?.let { intFields[it.field.fieldName] }
             ?: intFields["S"]
             ?: intFields.values.firstOrNull()
             ?: error("Karaoke adapter width int field not found")
+        val flexboxField = initFields
+            .firstOrNull { it.field.declaredClassName == bindingClass.name && it.field.typeName == flexboxClass.name && it.field.fieldName in flexboxFields }
+            ?.let { flexboxFields[it.field.fieldName] }
+            ?: flexboxFields["S"]
+            ?: flexboxFields.values.singleOrNull()
+            ?: flexboxFields.values.first()
+        check(widthField.declaringClass == adapterClass && flexboxField.declaringClass == bindingClass)
 
         return KaraokeWidthMembers(
             adapterField, adapterClass, holderClass, itemField, bindMethod,
             widthField, holderBindingClass, bindingField, bindingClass, flexboxField,
         )
     }
+
+    private fun adapterObjects(lyrics: Class<*>, adapterBase: Class<*>): List<String> =
+        lyrics.declaredFields.filter { !Modifier.isStatic(it.modifiers) && adapterBase.isAssignableFrom(it.type) }
+            .map { "${it.name}:${it.type.name}" }
 
     private fun findVideoModeField(
         loader: ClassLoader,
@@ -1217,14 +1400,23 @@ internal object DynamicAppleMusicResolver {
         resizeMethod: Method,
         updateSizeMethod: Method,
     ): Field {
-        val resizeBools = bridge.getMethodData(resizeMethod)?.usingFields.orEmpty()
+        val resizeUsages = bridge.getMethodData(resizeMethod)?.usingFields.orEmpty()
             .filter { it.field.declaredClassName == paneBaseClass.name && it.field.typeName == "boolean" }
-            .map { it.field.fieldName }.toSet()
-        val updateBools = bridge.getMethodData(updateSizeMethod)?.usingFields.orEmpty()
+        val updateUsages = bridge.getMethodData(updateSizeMethod)?.usingFields.orEmpty()
             .filter { it.field.declaredClassName == paneBaseClass.name && it.field.typeName == "boolean" }
-            .map { it.field.fieldName }.toSet()
-        val common = resizeBools intersect updateBools
-        val name = common.singleOrNull() ?: common.firstOrNull() ?: resizeBools.firstOrNull() ?: updateBools.firstOrNull()
+        val resizeWrites = resizeUsages.filter { it.usingType.isWrite() }.map { it.field.fieldName }.distinct()
+        val updateWrites = updateUsages.filter { it.usingType.isWrite() }.map { it.field.fieldName }.distinct()
+        val resizeAll = resizeUsages.map { it.field.fieldName }.distinct()
+        val updateAll = updateUsages.map { it.field.fieldName }.distinct()
+        val candidates = listOf(
+            resizeWrites intersect updateWrites,
+            resizeAll intersect updateAll,
+            resizeWrites,
+            updateWrites,
+            resizeAll,
+            updateAll,
+        )
+        val name = candidates.firstNotNullOfOrNull { it.firstOrNull() }
         if (name != null) return paneBaseClass.getDeclaredField(name)
         return paneBaseClass.declaredFields.first { !Modifier.isStatic(it.modifiers) && it.type == Boolean::class.javaPrimitiveType }
     }
@@ -1395,7 +1587,10 @@ internal object DynamicAppleMusicResolver {
         val setArtwork = bgView.getDeclaredMethod("setArtwork", Bitmap::class.java)
         val fields = bgView.declaredFields.filterNot { Modifier.isStatic(it.modifiers) }
 
-        val fade = fields.single { it.type == ValueAnimator::class.java }
+        val animators = fields.filter { it.type == ValueAnimator::class.java }
+        val fade = animators.firstOrNull { it.name == "y" || it.name == "fade" }
+            ?: animators.firstOrNull()
+            ?: error("LyricsBackgroundLayerView fade animator not found")
         val paints = fields.filter { it.type == Paint::class.java }.sortedBy { it.name }
         val shaders = fields.filter { it.type == BitmapShader::class.java }.sortedBy { it.name }
         val bitmaps = fields.filter { it.type == Bitmap::class.java }
@@ -1504,26 +1699,39 @@ internal object DynamicAppleMusicResolver {
         bridge: DexKitBridge,
         alphaGradient: Class<*>,
     ): JSONObject? {
+        val allBools = alphaGradient.declaredFields
+            .filter { !Modifier.isStatic(it.modifiers) && it.type == Boolean::class.javaPrimitiveType }
+            .map { it.name }
+            .sorted()
         val setFadeSizes = alphaGradient.declaredMethods.singleOrNull { m ->
             !Modifier.isStatic(m.modifiers) && !m.isSynthetic && !m.isBridge &&
                 m.returnType == Void.TYPE &&
                 m.parameterTypes.contentEquals(arrayOf(Int::class.javaPrimitiveType, Int::class.javaPrimitiveType))
-        } ?: return null
-        val vertical = bridge.getMethodData(setFadeSizes)?.usingFields.orEmpty()
-            .filter { it.usingType.isWrite() && it.field.declaredClassName == alphaGradient.name && it.field.typeName == "boolean" }
-            .map { it.field.fieldName }
-            .distinct()
-        if (vertical.size != 2) return null
-        val allBools = alphaGradient.declaredFields
-            .filter { !Modifier.isStatic(it.modifiers) && it.type == Boolean::class.javaPrimitiveType }
-            .map { it.name }
-        val horizontal = allBools.filter { it !in vertical }.take(2)
-        if (horizontal.size != 2) return null
-        return JSONObject().apply {
-            put("vertical", JSONArray(vertical))
-            put("horizontal", JSONArray(horizontal))
-            put("requiredIntegers", JSONArray())
         }
+        if (setFadeSizes != null) {
+            val vertical = bridge.getMethodData(setFadeSizes)?.usingFields.orEmpty()
+                .filter { it.usingType.isWrite() && it.field.declaredClassName == alphaGradient.name && it.field.typeName == "boolean" }
+                .map { it.field.fieldName }
+                .distinct()
+            if (vertical.size == 2) {
+                val horizontal = allBools.filter { it !in vertical }.take(2)
+                if (horizontal.size == 2) {
+                    return JSONObject().apply {
+                        put("vertical", JSONArray(vertical))
+                        put("horizontal", JSONArray(horizontal))
+                        put("requiredIntegers", JSONArray())
+                    }
+                }
+            }
+        }
+        if (allBools.size == 4) {
+            return JSONObject().apply {
+                put("vertical", JSONArray(allBools.take(2)))
+                put("horizontal", JSONArray(allBools.drop(2)))
+                put("requiredIntegers", JSONArray())
+            }
+        }
+        return null
     }
 
     // =========================================================================

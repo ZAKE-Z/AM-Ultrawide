@@ -275,7 +275,7 @@ internal class FragmentTabletDualPaneSession(val controller: Any, val root: View
             fixedCoverScales.clear()
             return
         }
-        val view = nativeCoverGetter.invoke(null, controller) as? View ?: return
+        val view = nativeCoverView() ?: return
         val previous = fixedCoverScales[view] ?: (view.scaleX to view.scaleY)
         // Preserve the latest native pause scale for returning to the native player.
         fixedCoverScales[view] = (if (view.scaleX != 1f) view.scaleX else previous.first) to
@@ -285,6 +285,11 @@ internal class FragmentTabletDualPaneSession(val controller: Any, val root: View
     }
     private val nativeCallback = checkNotNull(native.callback.get(controller))
     private val nativeCoverGetter = native.nativeCover
+    private fun nativeCoverView(): View? = if (Modifier.isStatic(nativeCoverGetter.modifiers)) {
+        nativeCoverGetter.invoke(null, controller) as? View
+    } else {
+        nativeCoverGetter.invoke(controller) as? View
+    }
     private val behaviorField = native.behavior
     private val behaviorState = native.behaviorState
     private val expandedSheetTop = native.expandedSheetTop
@@ -316,7 +321,7 @@ internal class FragmentTabletDualPaneSession(val controller: Any, val root: View
         if (DualPaneLayoutVariant.switcher) songColumn?.rightPaneIsQueue != true else lyricsExpanded
     private val paneMotion = TabletLyricsPaneMotion(wrapper, songHost, right,
         invalidate = { root.postInvalidateOnAnimation() },
-        artwork = { nativeCoverGetter.invoke(null, controller) as? View },
+        artwork = { nativeCoverView() },
         contentSpan = { components?.restingContentSpan() ?: progressContent.restingSpan(songHost) },
         centerWhenCollapsed = !DualPaneLayoutVariant.switcher)
     private val artworkLayoutBounds = Rect()
@@ -597,12 +602,12 @@ internal class FragmentTabletDualPaneSession(val controller: Any, val root: View
 
     /** Same current SONG/QUEUE cover that the native animator selects; measurement only. */
     fun nativeCoverReady(): Boolean {
-        val artwork = nativeCoverGetter.invoke(null, controller) as? View ?: return false
+        val artwork = nativeCoverView() ?: return false
         return artwork.isAttachedToWindow && artwork.width > 0 && artwork.height > 0
     }
 
     private fun trackArtworkLayout(): View? {
-        val artwork = nativeCoverGetter.invoke(null, controller) as? View ?: return null
+        val artwork = nativeCoverView() ?: return null
         if (cover !== artwork) {
             if (artworkContainer !== artwork.parent) {
                 artworkLease?.close(); artworkLease = null
