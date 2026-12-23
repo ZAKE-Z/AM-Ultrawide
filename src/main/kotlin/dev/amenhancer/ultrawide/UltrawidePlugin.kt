@@ -1,0 +1,156 @@
+package dev.amenhancer.ultrawide
+
+import android.app.Application
+import android.content.Context
+import dev.amenhancer.plugin.api.AmppPlugin
+import dev.amenhancer.plugin.api.PluginContext
+import dev.amenhancer.plugin.api.PluginSettingsSession
+import dev.amenhancer.plugin.api.PluginUnsupportedException
+import dev.amenhancer.ultrawide.config.ConfigurationReader
+import dev.amenhancer.ultrawide.config.PluginConfigStore
+import dev.amenhancer.ultrawide.config.TargetConfigClient
+import dev.amenhancer.ultrawide.hook.AppleMusicHostFactory
+import dev.amenhancer.ultrawide.hook.CarDpiHook
+import dev.amenhancer.ultrawide.hook.DexKitSupport
+import dev.amenhancer.ultrawide.hook.FeatureInstallation
+import dev.amenhancer.ultrawide.hook.LyricsTimingOffsetHook
+import dev.amenhancer.ultrawide.hook.ModernXposedRuntime
+import dev.amenhancer.ultrawide.hook.TabletArtworkLayoutPolicy
+import dev.amenhancer.ultrawide.hook.LayoutRefresh
+import dev.amenhancer.ultrawide.ui.UltrawideSettingsSession
+import java.io.File
+import java.util.concurrent.atomic.AtomicBoolean
+
+/** 插件构建信息（独立模块版由 AGP BuildConfig 生成，插件形态改为常量）。 */
+object UltrawideBuild {
+    const val VERSION_NAME = "1.1.0"
+    const val APPLICATION_ID = "dev.amenhancer.ultrawide"
+}
+
+/**
+ * AM++ Ultrawide 宽屏适配插件入口。
+ *
+ * AM++ 负责宿主（Apple Music）版本适配与竖屏/平板功能；本插件只负责超宽屏 / 车机横屏：
+ * 可拖拽记忆比例的分屏、三栏播放器几何、投屏副屏 DPI、横屏歌词偏移与全屏手势。
+ *
+ * 生命周期：onLoad 在后台线程调用（注册 Hook），onStart 在主线程调用（挂 UI 侧回调）。
+ */
+class UltrawidePlugin : AmppPlugin() {
+
+    override fun onLoad(context: PluginContext) {
+        if (context.hostPackageName != ModuleConstants.TARGET_PACKAGE) {
+            throw PluginUnsupportedException(
+                "AM++ Ultrawide only adapts ${ModuleConstants.TARGET_PACKAGE}, got ${context.hostPackageName}",
+            )
+        }
+        ModernXposedRuntime.attach(context)
+        DexKitSupport.attachPlugin(context)
+        val settingsPrefs = PluginConfigStore.initialize(File(context.dataDirectory, "config.json"))
+        attachEntryContext(context)
+
+        val application = context.application
+        val classLoader = context.hostClassLoader
+
+        if (!isMainProcess(application)) {
+            ModernXposedRuntime.log("skip non-main process ${currentProcessName(application)}")
+            return
+        }
+
+        ModernXposedRuntime.log(
+            "AM++ Ultrawide v${UltrawideBuild.VERSION_NAME} loading for Apple Music " +
+                "${context.hostVersionName} (${context.hostVersionCode})",
+        )
+
+        if (!AppleMusicHostFactory.isSupportedHost(classLoader)) {
+            throw PluginUnsupportedException(
+                "Apple Music ${context.hostVersionName} does not expose the 7.0+ Fragment player; " +
+                    "update AM++ (upstream provides the version contracts) and retry",
+            )
+        }
+
+        val reader = object : ConfigurationReader {
+            override fun values(): Map<String, *> = PluginConfigStore.values()
+        }
+        val config = TargetConfigClient(reader) { health ->
+            ModernXposedRuntime.log("${health.feature}: ${health.state} - ${health.message} [${health.targetVersion}]")
+        }
+
+        CarDpiHook.bindRemotePreferences(settingsPrefs)
+        runCatching {
+            AppleMusicHostFactory.installDensity(application, config.settings().appleMusicDpiOverrideDpi)
+        }.onFailure { ModernXposedRuntime.log("installDensity failed open", it) }
+
+        runCatching { FeatureInstallation.registerResources(config) }
+            .onFailure { ModernXposedRuntime.log("registerResources failed open", it) }
+
+        runCatching { CarDpiHook.install() }
+            .onFailure { ModernXposedRuntime.log("CarDpiHook install failed open", it) }
+
+        runCatching { LyricsTimingOffsetHook.install(classLoader) }
+            .onFailure { ModernXposedRuntime.log("LyricsTimingOffsetHook install failed open", it) }
+
+        runCatching {
+            FeatureInstallation.installEmbedded(
+                config = config,
+                application = application,
+                targetClassLoader = classLoader,
+            )
+        }.onFailure { ModernXposedRuntime.log("installEmbedded failed open", it) }
+
+        initialized.set(true)
+    }
+
+    override fun onStart() {
+        val application = pluginContext?.application ?: return
+        // 主线程挂 Activity 生命周期回调：每次 Activity resume 按最新配置刷新布局。
+        runCatching {
+            application.registerActivityLifecycleCallbacks(LayoutRefresh)
+        }.onFailure { ModernXposedRuntime.log("registerActivityLifecycleCallbacks failed", it) }
+        runCatching {
+            TabletArtworkLayoutPolicy.layout = CarDpiHook.readLayout(
+                PluginConfigStore.preferencesOrNull() ?: return,
+            ).normalized()
+        }.onFailure { ModernXposedRuntime.log("initial layout sync failed", it) }
+        ModernXposedRuntime.log("AM++ Ultrawide started (ultrawide features active)")
+    }
+
+    override fun onStop() {
+        initialized.set(false)
+        ModernXposedRuntime.log("AM++ Ultrawide stopped")
+    }
+
+    override fun createSettings(context: Context): PluginSettingsSession =
+        UltrawideSettingsSession(context)
+
+    private fun isMainProcess(application: Application): Boolean =
+        currentProcessName(application) ==
+            (application.applicationInfo.processName?.takeIf(String::isNotBlank) ?: application.packageName)
+
+    private fun currentProcessName(application: Application): String? {
+        val applicationProcessName = runCatching {
+            Application::class.java.getDeclaredMethod("getProcessName").invoke(null) as? String
+        }.getOrNull()
+        val activityThreadProcessName = runCatching {
+            Class.forName("android.app.ActivityThread")
+                .getDeclaredMethod("currentProcessName")
+                .invoke(null) as? String
+        }.getOrNull()
+        return applicationProcessName
+            ?: activityThreadProcessName
+            ?: application.applicationInfo.processName?.takeIf(String::isNotBlank)
+            ?: application.packageName
+    }
+
+    companion object {
+        private val initialized = AtomicBoolean(false)
+
+        @Volatile
+        private var pluginContext: PluginContext? = null
+
+        fun attachEntryContext(context: PluginContext) {
+            pluginContext = context
+        }
+
+        fun entryContext(): PluginContext? = pluginContext
+    }
+}
