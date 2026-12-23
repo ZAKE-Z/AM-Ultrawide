@@ -4,8 +4,8 @@
   "id": "dev.amenhancer.ultrawide",
   "name": "AM++ Ultrawide",
   "author": "ZAKE-Z",
-  "versionName": "2.0.0",
-  "versionCode": 200,
+  "versionName": "2.0.1",
+  "versionCode": 201,
   "entryClass": "dev.amenhancer.ultrawide.UltrawidePlugin",
   "minAndroidApi": 26,
   "description": "AM++ Ultrawide 宽屏适配插件：面向车机投屏（Car+ / Carlink / 长条副屏）与超宽横屏设备的可拖拽分屏、三栏播放器几何、右侧歌词栏、投屏副屏 DPI 与歌词延时微调；可选配合独立 AM++ UW 调节器 App 实时调参。依赖上游 AM++ 提供 Apple Music 版本适配。"
