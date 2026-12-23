@@ -37,10 +37,18 @@ java -cp "$D8_JAR" com.android.tools.r8.D8 \
   --output "$D8_OUT" \
   build/kotlin-classes/classes.jar
 
-echo "[3/4] code.jar (dex + host-profiles resources) ..."
+echo "[3/4] code.jar (仅 DEX) + assets ..."
 ROOT="$(pwd)"
-( cd "$D8_OUT" && jar cf "$ROOT/build/plugin-code/code.jar" classes.dex )
-( cd "$ROOT/src/main/resources" && jar uf "$ROOT/build/plugin-code/code.jar" host-profiles )
+CODE_JAR=/tmp/opencode/deps/build/plugin-code.jar
+rm -f "$CODE_JAR"
+python3 - "$D8_OUT/classes.dex" "$CODE_JAR" <<'PY'
+import sys, zipfile
+dex, out = sys.argv[1], sys.argv[2]
+with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+    z.write(dex, "classes.dex")
+PY
+rm -rf "$ROOT/build/plugin-code" && mkdir -p "$ROOT/build/plugin-code"
+cp "$CODE_JAR" "$ROOT/build/plugin-code/code.jar"
 
 echo "[4/4] plugin ZIP ..."
 STAGE="$ROOT/build/dist/ampp-ultrawide"
@@ -48,6 +56,7 @@ rm -rf "$STAGE" && mkdir -p "$STAGE"
 cp plugin.json "$STAGE/"
 cp build/plugin-code/code.jar "$STAGE/"
 cp -r jniLibs "$STAGE/lib"
+cp -r src/main/assets "$STAGE/assets"
 VERSION=$(python3 -c "import json;print(json.load(open('plugin.json'))['versionName'])")
 OUT="AM++-Ultrawide-Plugin-$VERSION.zip"
 python3 - "$STAGE" "$OUT" <<'PY'

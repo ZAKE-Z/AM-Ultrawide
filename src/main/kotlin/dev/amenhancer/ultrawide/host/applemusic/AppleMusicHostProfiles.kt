@@ -43,6 +43,10 @@ object AppleMusicHostProfiles {
     internal fun openTabletMediaAsset(name: String): java.io.InputStream {
         val path = "tablet-media/$name"
         AppleMusicHostProfiles::class.java.classLoader?.getResourceAsStream(path)?.let { return it }
+        // 插件形态：资源打包在插件 ZIP 的 assets/ 下。
+        runCatching {
+            dev.amenhancer.ultrawide.UltrawidePlugin.entryContext()?.openAsset(path)
+        }.getOrNull()?.let { return it }
         apkPaths.forEach { apk ->
             val bytes = ZipFile(apk).use { zip ->
                 zip.getEntry(path)?.let { entry ->
