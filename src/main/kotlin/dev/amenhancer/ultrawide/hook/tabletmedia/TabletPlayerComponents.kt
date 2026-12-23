@@ -103,7 +103,7 @@ internal class TabletPlayerComponents(
         return bounds.left to bounds.width()
     }
     /** Current-item state overrides retained controls, which can still describe the previous song. */
-    fun lyricsAvailable(): Boolean? = currentLyricsAvailability?.let { it() == true }
+    fun lyricsAvailable(): Boolean? = currentLyricsAvailability?.invoke()
         ?: controls()?.let { find(it, "player_lyrics")?.isEnabled }
 
     /** Prepare retained panes before sheet opening or native shared-element capture. */

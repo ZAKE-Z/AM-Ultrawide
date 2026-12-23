@@ -40,7 +40,7 @@ import java.util.concurrent.ConcurrentHashMap
  */
 internal object DynamicAppleMusicResolver {
     private const val PREFS_NAME = "ampp-dynamic-symbols-v1"
-    private const val RESOLVER_SCHEMA_VERSION = 1
+    private const val RESOLVER_SCHEMA_VERSION = 3
 
     const val PLAYER_MAIN_FRAGMENT = "com.apple.android.music.player.fragment.PlayerMainFragment"
     const val PLAYER_SONG_FRAGMENT = "com.apple.android.music.player.fragment.PlayerSongViewFragment"
@@ -254,9 +254,12 @@ internal object DynamicAppleMusicResolver {
             }
         }
         val currentItemField = step("current item field") {
-            controller.declaredFields.single { f ->
-                !Modifier.isStatic(f.modifiers) && f.type == baseContentItem
+            val candidates = controller.declaredFields.filter { f ->
+                !Modifier.isStatic(f.modifiers) && (f.type == playbackItem || f.type == baseContentItem)
             }
+            candidates.firstOrNull { it.type == playbackItem }
+                ?: candidates.singleOrNull { it.type == baseContentItem }
+                ?: error("PlayerMainFragment current playback item field not found")
         }
         val nativeCoverMethod = step("native cover accessor") {
             controller.declaredMethods.firstOrNull { m ->
@@ -339,8 +342,35 @@ internal object DynamicAppleMusicResolver {
             }
         }
         val lyricsBindingControlsField = step("lyrics binding controls field") {
-            lyricsBindingClass.declaredFields.single { f ->
+            val candidates = lyricsBindingClass.declaredFields.filter { f ->
                 !Modifier.isStatic(f.modifiers) && viewDataBinding.isAssignableFrom(f.type)
+            }
+            when {
+                candidates.size == 1 -> candidates.single()
+                candidates.isEmpty() -> error("No ViewDataBinding field on ${lyricsBindingClass.name}")
+                else -> {
+                    val viewMethods = lyrics.declaredMethods.filter { m ->
+                        !Modifier.isStatic(m.modifiers) && !m.isSynthetic && !m.isBridge &&
+                            m.returnType == View::class.java && m.parameterCount == 0 && m.name != "getView"
+                    }
+                    val candidateTypes = candidates.associateBy { it.type.name }
+                    val referenced = viewMethods.flatMap { m ->
+                        bridge.getMethodData(m)?.usingFields.orEmpty()
+                    }.filter { usage ->
+                        usage.field.declaredClassName == lyricsBindingClass.name &&
+                            usage.field.typeName in candidateTypes
+                    }.map { it.field.fieldName }.toSet()
+                    // Controls binding owns nested ViewDataBinding(s) (expanded/mini controls), unlike
+                    // auxiliary card sub-bindings; and is read by the View-returning controls methods.
+                    val ownsNestedBinding = { f: Field ->
+                        f.type.declaredFields.any { !Modifier.isStatic(it.modifiers) && viewDataBinding.isAssignableFrom(it.type) }
+                    }
+                    candidates.firstOrNull { it.name in referenced && ownsNestedBinding(it) }
+                        ?: candidates.firstOrNull { it.name in referenced }
+                        ?: candidates.firstOrNull(ownsNestedBinding)
+                        ?: candidates.firstOrNull { it.name == "c0" }
+                        ?: candidates.first()
+                }
             }
         }
         val installedPointerField = lyrics.declaredFields.firstOrNull { f ->
@@ -1357,11 +1387,18 @@ internal object DynamicAppleMusicResolver {
             val fields = m.usingFields
             fields.any { it.field.declaredClassName == adapterClass.name && it.field.typeName == "int" } &&
                 fields.any { it.field.declaredClassName == bindingClass.name && it.field.typeName == flexboxClass.name } &&
-                (m.invokes.any { it.methodName == "getParent" } ||
-                    (m.invokes.any { it.methodName == "getWidth" } && m.invokes.any { it.methodName == "getLayoutParams" }))
+                m.invokes.any { it.methodName == "getParent" }
         } ?: adapterMethods.firstOrNull { m ->
             val fields = m.usingFields
             fields.any { it.field.declaredClassName == adapterClass.name && it.field.typeName == "int" } &&
+                fields.any { it.field.declaredClassName == bindingClass.name && it.field.typeName == flexboxClass.name } &&
+                m.invokes.any { it.methodName == "getPaddingStart" } &&
+                m.invokes.any { it.methodName == "getMarginStart" }
+        } ?: adapterMethods.firstOrNull { m ->
+            val fields = m.usingFields
+            fields.any {
+                it.field.declaredClassName == adapterClass.name && it.field.typeName == "int" && it.usingType.isWrite()
+            } &&
                 fields.any { it.field.declaredClassName == bindingClass.name && it.field.typeName == flexboxClass.name }
         }
         val initFields = widthInitMethod?.usingFields.orEmpty()

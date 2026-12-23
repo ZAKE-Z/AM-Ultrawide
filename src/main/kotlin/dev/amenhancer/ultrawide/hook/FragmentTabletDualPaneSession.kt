@@ -629,7 +629,6 @@ internal class FragmentTabletDualPaneSession(val controller: Any, val root: View
     }
 
     private fun toggleLyrics() {
-        if (components?.lyricsAvailable() == false) return
         if (DualPaneLayoutVariant.switcher) {
             // V2: the bottom switch row swaps the right pane between lyrics and playlist.
             songColumn?.setRightPaneQueue(songColumn?.rightPaneIsQueue == false)
@@ -641,7 +640,7 @@ internal class FragmentTabletDualPaneSession(val controller: Any, val root: View
             lyricsExpanded = true
             native.selectPane.invoke(controller, states.getValue("SONG"), null)
         }
-        applyPanePresentation(animate = true)
+        applyPanePresentation(animate = true, lyricsAvailable = true)
         root.invalidate()
     }
 
@@ -651,7 +650,7 @@ internal class FragmentTabletDualPaneSession(val controller: Any, val root: View
         songColumn?.setRightPaneQueue(requested == "QUEUE")
     }
 
-    private fun applyPanePresentation(animate: Boolean = false) {
+    private fun applyPanePresentation(animate: Boolean = false, lyricsAvailable: Boolean? = components?.lyricsAvailable()) {
         val pane = (paneField.get(controller) as? Enum<*>)?.name
         // SONG and QUEUE share this host, including their native shared-element transition.
         // Keep its presentation offset; the native artwork/child geometry stays native.
@@ -659,7 +658,7 @@ internal class FragmentTabletDualPaneSession(val controller: Any, val root: View
         val collapsed = if (DualPaneLayoutVariant.switcher) false else !lyricsExpanded
         paneMotion.apply(collapsed, pane, slide,
             FragmentPlayerSurfaceMotion.tabletFrame(slide).expansion, animate,
-            available = components?.lyricsAvailable() != false)
+            available = lyricsAvailable != false)
     }
 
     /** V2: keep the right host's fragment in sync with the switch row (lyrics or playlist). */

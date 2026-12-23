@@ -126,6 +126,11 @@ internal object CompanionBridge {
     /** Provider 兜底查询；有变化时写入插件配置并返回 true。 */
     fun pollNow(): Boolean {
         val context = appContext ?: return false
+        // Avoid repeated provider-not-found logs when package visibility hides the companion app;
+        // the broadcast channel remains the primary live-update path.
+        val authority = PROVIDER_URI.authority ?: return false
+        val provider = runCatching { context.packageManager.resolveContentProvider(authority, 0) }.getOrNull()
+        if (provider == null || !provider.exported) return false
         val bundle = runCatching {
             context.contentResolver.call(PROVIDER_URI, "readLayout", null, null)
         }.getOrNull() ?: return false
