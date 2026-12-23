@@ -44,7 +44,7 @@ internal object DexKitSupport {
         }
     }
 
-    private fun ensureLoaded() {
+    internal fun ensureLoaded() {
         if (loaded) return
         synchronized(loadLock) {
             if (loaded) return
@@ -72,34 +72,60 @@ internal object DexKitSupport {
      * 反射调用上游 AM++ 的 `AppleMusicDexKitResolver.ensureDexKitLoaded()`：
      * 依次尝试「安装期解包目录 / System.loadLibrary / 从模块 APK 抽取」三条路径，
      * 所有 System.load 都在 AM++ 模块类加载器的代码内执行。
+     *
+     * 注意：不能通过 PackageManager 获取模块包信息——Android 11+ 包可见性会拦截
+     * （Apple Music 的清单不会声明可见 AM++）。模块 APK 路径改从模块类加载器的
+     * pathList/dexElements 反射提取。
      */
     private fun loadViaModuleRuntime() {
         val application = pluginContext?.application
             ?: error("plugin context not attached")
-        val info = runCatching {
-            application.packageManager.getApplicationInfo("dev.amenhancer.module", 0)
-        }.getOrElse { error("AM++ module package not visible: ${it.message}") }
-        val cl = DexKitSupport::class.java.classLoader
+        val hostClassLoader = pluginContext?.hostClassLoader
+            ?: error("host classloader unavailable")
+        val ourCl = DexKitSupport::class.java.classLoader
+        val moduleCl = Class.forName("dev.amenhancer.module.hook.ModuleConstants", false, ourCl).classLoader
+            ?: error("AM++ module classloader unreachable")
+        val apkPaths = runCatching { extractApkPaths(moduleCl) }
+            .onFailure { ModernXposedRuntime.log("module apk path extraction failed: ${it.message}") }
+            .getOrDefault(emptyList())
         val resolverClass = Class.forName(
             "io.github.proify.lyricon.amprovider.xposed.AppleMusicDexKitResolver",
             false,
-            cl,
+            ourCl,
         )
-        val apks = buildList {
-            info.sourceDir?.let(::add)
-            info.publicSourceDir?.let(::add)
-            info.splitSourceDirs?.let { addAll(it) }
-        }
         val instance = resolverClass.getDeclaredConstructor(
             android.app.Application::class.java,
             ClassLoader::class.java,
             String::class.java,
             List::class.java,
-        ).newInstance(application, cl, info.nativeLibraryDir ?: "", apks)
+        ).newInstance(application, hostClassLoader, "", apkPaths)
         val ensure = resolverClass.declaredMethods.firstOrNull { it.name == "ensureDexKitLoaded" }
             ?: error("ensureDexKitLoaded method not found")
         ensure.isAccessible = true
         ensure.invoke(instance)
+    }
+
+    /** 从 BaseDexClassLoader.pathList.dexElements 提取模块 APK 路径。 */
+    private fun extractApkPaths(moduleCl: ClassLoader): List<String> {
+        val pathList = moduleCl.javaClass.getDeclaredField("pathList")
+            .apply { isAccessible = true }.get(moduleCl) ?: error("module pathList unavailable")
+        val elements = pathList.javaClass.getDeclaredField("dexElements")
+            .apply { isAccessible = true }.get(pathList) as Array<*>
+        return elements.mapNotNull { elementAny ->
+            val element = elementAny ?: return@mapNotNull null
+            listOf("path", "directory", "apk", "dexFile").firstNotNullOfOrNull { field ->
+                runCatching {
+                    val f = element.javaClass.getDeclaredField(field).apply { isAccessible = true }
+                    when (val value: Any? = f.get(element)) {
+                        is java.io.File -> if (value.name.endsWith(".apk")) value.absolutePath else null
+                        is String -> if (value.endsWith(".apk")) value else null
+                        else -> null
+                    }
+                }.getOrNull()
+            }
+        }.distinct().also {
+            ModernXposedRuntime.log("module apk paths: ${it.joinToString()}")
+        }
     }
 
     /**
