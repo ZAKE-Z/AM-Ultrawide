@@ -105,7 +105,7 @@ internal object DexKitSupport {
             ?: error("host classloader unavailable")
         val ourCl = DexKitSupport::class.java.classLoader
         val moduleCl = runCatching {
-            Class.forName("dev.amenhancer.module.hook.ModuleConstants", false, ourCl).classLoader
+            Class.forName("dev.amenhancer.module.ModuleConstants", false, ourCl).classLoader
         }.getOrNull() ?: DexKitBridge::class.java.classLoader ?: ourCl
 
         val moduleInfo = resolveModuleApplicationInfo(ourCl)
@@ -130,6 +130,7 @@ internal object DexKitSupport {
             false,
             ourCl,
         )
+        ModernXposedRuntime.log("dexkit: resolver class loaded by ${resolverClass.classLoader?.javaClass?.name}")
         val ctor = resolverClass.declaredConstructors
             .firstOrNull { it.parameterTypes.size == 4 }
             ?.apply { isAccessible = true }
@@ -139,6 +140,7 @@ internal object DexKitSupport {
             .firstOrNull { it.parameterCount == 0 && it.name.startsWith("ensureDexKitLoaded") }
             ?.apply { isAccessible = true }
             ?: error("ensureDexKitLoaded method not found")
+        ModernXposedRuntime.log("dexkit: invoking ${ensure.name} on module resolver")
         ensure.invoke(instance)
     }
 
@@ -154,7 +156,11 @@ internal object DexKitSupport {
             val active = runtimeClass.getMethod("activeModule").invoke(instance) ?: return@runCatching null
             val iface = Class.forName("io.github.libxposed.api.XposedInterface", false, ourCl)
             val method = iface.getMethod("getModuleApplicationInfo")
-            method.invoke(active) as? ApplicationInfo
+            (method.invoke(active) as? ApplicationInfo)?.also { info ->
+                ModernXposedRuntime.log(
+                    "dexkit: module info source=${info.sourceDir} native=${info.nativeLibraryDir} splits=${info.splitSourceDirs?.joinToString()}",
+                )
+            }
         }.onFailure {
             ModernXposedRuntime.log("dexkit: getModuleApplicationInfo failed: ${describe(it)}")
         }.getOrNull()?.let { return it }
@@ -202,7 +208,7 @@ internal object DexKitSupport {
 
     private fun protectionDomainApk(ourCl: ClassLoader): List<String> {
         return runCatching {
-            val moduleClass = Class.forName("dev.amenhancer.module.hook.ModuleConstants", false, ourCl)
+            val moduleClass = Class.forName("dev.amenhancer.module.ModuleConstants", false, ourCl)
             val location = moduleClass.protectionDomain?.codeSource?.location?.path
             if (!location.isNullOrBlank() && location.endsWith(".apk")) listOf(location) else emptyList()
         }.getOrDefault(emptyList())
