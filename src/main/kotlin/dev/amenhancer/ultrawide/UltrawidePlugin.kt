@@ -25,7 +25,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 /** 插件构建信息（独立模块版由 AGP BuildConfig 生成，插件形态改为常量）。 */
 object UltrawideBuild {
-    const val VERSION_NAME = "1.2.4"
+    const val VERSION_NAME = "1.2.5"
     const val APPLICATION_ID = "dev.amenhancer.ultrawide"
 }
 
@@ -49,8 +49,13 @@ class UltrawidePlugin : AmppPlugin() {
         DexKitSupport.attachPlugin(context)
         // 尽早通过 AM++ 模块运行时装载 libdexkit（JNI 绑定正确），
         // 之后任何路径的 DexKitBridge.create 都能工作。
+        val hostVersion = "${context.hostVersionName} (${context.hostVersionCode})"
         runCatching { DexKitSupport.ensureLoaded() }
-            .onFailure { ModernXposedRuntime.log("early dexkit warm-up failed: ${it.message}") }
+            .onSuccess { DiagnosticsState.recordHealth("dexkit", "READY", "libdexkit 已绑到模块类加载器", hostVersion) }
+            .onFailure { error ->
+                ModernXposedRuntime.log("early dexkit warm-up failed: ${error.message}")
+                DiagnosticsState.recordHealth("dexkit", "DEGRADED", error.message.orEmpty(), hostVersion)
+            }
         val settingsPrefs = PluginConfigStore.initialize(File(context.dataDirectory, "config.json"))
         attachEntryContext(context)
 
