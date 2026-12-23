@@ -11,6 +11,7 @@ import dev.amenhancer.ultrawide.config.PluginConfigStore
 import dev.amenhancer.ultrawide.config.TargetConfigClient
 import dev.amenhancer.ultrawide.hook.AppleMusicHostFactory
 import dev.amenhancer.ultrawide.hook.CarDpiHook
+import dev.amenhancer.ultrawide.hook.CompanionBridge
 import dev.amenhancer.ultrawide.hook.DexKitSupport
 import dev.amenhancer.ultrawide.hook.FeatureInstallation
 import dev.amenhancer.ultrawide.hook.LyricsTimingOffsetHook
@@ -23,7 +24,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 /** 插件构建信息（独立模块版由 AGP BuildConfig 生成，插件形态改为常量）。 */
 object UltrawideBuild {
-    const val VERSION_NAME = "1.1.0"
+    const val VERSION_NAME = "1.2.0"
     const val APPLICATION_ID = "dev.amenhancer.ultrawide"
 }
 
@@ -106,6 +107,9 @@ class UltrawidePlugin : AmppPlugin() {
         runCatching {
             application.registerActivityLifecycleCallbacks(LayoutRefresh)
         }.onFailure { ModernXposedRuntime.log("registerActivityLifecycleCallbacks failed", it) }
+        // 独立调节器 App 实时桥：投屏中在调节器里改动，600ms 内同步到画面。
+        runCatching { CompanionBridge.start(application) }
+            .onFailure { ModernXposedRuntime.log("CompanionBridge start failed", it) }
         runCatching {
             TabletArtworkLayoutPolicy.layout = CarDpiHook.readLayout(
                 PluginConfigStore.preferencesOrNull() ?: return,
@@ -116,6 +120,7 @@ class UltrawidePlugin : AmppPlugin() {
 
     override fun onStop() {
         initialized.set(false)
+        CompanionBridge.stop()
         ModernXposedRuntime.log("AM++ Ultrawide stopped")
     }
 

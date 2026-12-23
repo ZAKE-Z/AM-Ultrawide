@@ -27,16 +27,19 @@ echo "[1/4] kotlinc ..."
   -d build/kotlin-classes/classes.jar
 
 echo "[2/4] d8 ..."
+D8_OUT=/tmp/opencode/deps/build/plugin-dex
+rm -rf "$D8_OUT" && mkdir -p "$D8_OUT"
+CLASSES_JAR=/tmp/opencode/deps/build/plugin-classes.jar
 java -cp "$D8_JAR" com.android.tools.r8.D8 \
   --release --min-api 26 \
   --lib "$ANDROID_JAR" \
   --classpath "$SDK_JAR" \
-  --output "$(pwd)/build/dex" \
+  --output "$D8_OUT" \
   build/kotlin-classes/classes.jar
 
 echo "[3/4] code.jar (dex + host-profiles resources) ..."
 ROOT="$(pwd)"
-( cd build/dex && jar cf "$ROOT/build/plugin-code/code.jar" classes.dex )
+( cd "$D8_OUT" && jar cf "$ROOT/build/plugin-code/code.jar" classes.dex )
 ( cd "$ROOT/src/main/resources" && jar uf "$ROOT/build/plugin-code/code.jar" host-profiles )
 
 echo "[4/4] plugin ZIP ..."

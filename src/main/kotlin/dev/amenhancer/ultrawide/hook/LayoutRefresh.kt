@@ -19,7 +19,9 @@ internal object LayoutRefresh : Application.ActivityLifecycleCallbacks {
 
     override fun onActivityResumed(activity: Activity) {
         val target = WeakReference(activity)
+        CompanionBridge.track(activity)
         worker.execute {
+            runCatching { CompanionBridge.pollNow() }
             val prefs = PluginConfigStore.preferencesOrNull()
             if (prefs == null) {
                 ModernXposedRuntime.log("layout config store not initialized; keeping current")

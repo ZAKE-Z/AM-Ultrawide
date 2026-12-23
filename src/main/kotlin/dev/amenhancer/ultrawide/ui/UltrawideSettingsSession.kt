@@ -120,6 +120,28 @@ class UltrawideSettingsSession(private val context: Context) : PluginSettingsSes
             },
         )
 
+        // Card: 调节器 App 状态
+        val remoteCard = makeCard(cardColor)
+        remoteCard.addView(TextView(context).apply {
+            text = "独立调节器 App"
+            setTextColor(textPrimary)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+            typeface = Typeface.DEFAULT_BOLD
+            setPadding(0, 0, 0, dp(4))
+        })
+        remoteCard.addView(TextView(context).apply {
+            text = "桌面图标「AM++ UW 调节器」可实时调整布局与投屏 DPI，投屏中调整不会中断车机画面。本页参数在未安装调节器时作为后备使用。"
+            setTextColor(textSecondary)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+            setPadding(0, dp(3), 0, 0)
+        })
+        container.addView(
+            remoteCard,
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(16)
+            },
+        )
+
         // Card 0: Lyrics Timing Offset (-3.00s .. +3.00s stepless)
         val lyricsCard = makeCard(cardColor)
         val lyricsHeading = TextView(context).apply {
