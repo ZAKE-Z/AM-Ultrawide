@@ -86,7 +86,44 @@ class UltrawideSettingsSession(private val context: Context) : PluginSettingsSes
         )
     }
 
-    override fun getView(): View = buildContentView()
+    override fun getView(): View = buildContentView().also { root ->
+        root.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(v: View) {
+                v.post { hideHostLargeTitle(v) }
+            }
+
+            override fun onViewDetachedFromWindow(v: View) = Unit
+        })
+    }
+
+    /** 隐藏 AM++ 宿主叠加在正文上的插件名大标题（保留我们自己顶部的静态标题）。 */
+    private fun hideHostLargeTitle(root: View) {
+        runCatching {
+            var top: View = root
+            var depth = 0
+            while (top.parent is View && depth < 24) {
+                top = top.parent as View
+                depth += 1
+            }
+            hideGiantTitleIn(top, root)
+        }
+    }
+
+    private fun hideGiantTitleIn(view: View, skipSubtree: View) {
+        if (view === skipSubtree) return
+        if (view.tag == "ampp_uw_static_title") return
+        if (view is TextView) {
+            val name = view.text?.toString()?.trim()
+            val giantThreshold = 24f * view.resources.displayMetrics.scaledDensity
+            if (name?.startsWith("AM++ Ultrawide") == true && view.textSize >= giantThreshold) {
+                view.visibility = View.GONE
+                return
+            }
+        }
+        if (view is ViewGroup) {
+            for (i in 0 until view.childCount) hideGiantTitleIn(view.getChildAt(i), skipSubtree)
+        }
+    }
 
     override fun close() = Unit
 
@@ -205,6 +242,25 @@ class UltrawideSettingsSession(private val context: Context) : PluginSettingsSes
             container,
             ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
         )
+
+        // 顶部静态标题（宿主的悬停大标题会在运行时被隐藏）
+        val title = TextView(context).apply {
+            text = "AM++ Ultrawide"
+            setTag("ampp_uw_static_title")
+            setTextColor(textPrimary)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 28f)
+            typeface = Typeface.DEFAULT_BOLD
+        }
+        container.addView(title)
+        container.addView(View(context).apply {
+            background = GradientDrawable().apply { setColor(accent); cornerRadius = dp(2).toFloat() }
+        }, LinearLayout.LayoutParams(dp(56), dp(4)).apply { topMargin = dp(8); bottomMargin = dp(10) })
+        container.addView(TextView(context).apply {
+            text = "版本 ${UltrawideBuild.VERSION_NAME} · 横屏布局与投屏 DPI"
+            setTextColor(textSecondary)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            setPadding(0, 0, 0, dp(12))
+        })
 
         // 小状态徽标（大标题由 AM++ 宿主提供，不再重复渲染）
         val statusBadge = TextView(context).apply {
