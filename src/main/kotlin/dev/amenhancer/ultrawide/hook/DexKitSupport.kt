@@ -48,20 +48,58 @@ internal object DexKitSupport {
         if (loaded) return
         synchronized(loadLock) {
             if (loaded) return
-            val failures = ArrayList<Throwable>()
-            // 首选：插件 native 目录（AM++ 已为插件 DexClassLoader 配置 librarySearchPath）。
-            runCatching { System.loadLibrary("dexkit") }
-                .onSuccess { loaded = true }
-                .onFailure { failures += it }
-            // 兜底：AM++ 模块可能已经加载过同名库（同 SONAME 去重），或宿主进程已存在。
+            val failures = ArrayList<String>()
+            // 首选：借上游 AM++ 模块自己的三层加载管线。System.load 全部发生在模块类加载器
+            // 的代码内，JNI 原生方法随之正确绑定到模块加载的 DexKitBridge 类
+            // （父优先解析下我们引用的正是同一个类，绑定才有效）。
+            runCatching { loadViaModuleRuntime() }
+                .onSuccess {
+                    loaded = true
+                    ModernXposedRuntime.log("libdexkit loaded via AM++ module runtime")
+                }
+                .onFailure { failures += "module runtime: ${it.message}" }
+            // 兜底：插件目录直载（JNI 关联到插件类加载器，通常绑定不到模块的 DexKitBridge）
             if (!loaded) {
-                runCatching {
-                    Class.forName("org.luckypray.dexkit.DexKitBridge")
-                    System.loadLibrary("dexkit")
-                }.onFailure { failures += it }
+                runCatching { System.loadLibrary("dexkit") }
+                    .onSuccess { loaded = true }
+                    .onFailure { failures += "plugin loadLibrary: ${it.message}" }
             }
-            check(loaded) { "libdexkit.so unavailable: ${failures.joinToString { it.message.orEmpty() }}" }
+            check(loaded) { "libdexkit.so unavailable: ${failures.joinToString("; ")}" }
         }
+    }
+
+    /**
+     * 反射调用上游 AM++ 的 `AppleMusicDexKitResolver.ensureDexKitLoaded()`：
+     * 依次尝试「安装期解包目录 / System.loadLibrary / 从模块 APK 抽取」三条路径，
+     * 所有 System.load 都在 AM++ 模块类加载器的代码内执行。
+     */
+    private fun loadViaModuleRuntime() {
+        val application = pluginContext?.application
+            ?: error("plugin context not attached")
+        val info = runCatching {
+            application.packageManager.getApplicationInfo("dev.amenhancer.module", 0)
+        }.getOrElse { error("AM++ module package not visible: ${it.message}") }
+        val cl = DexKitSupport::class.java.classLoader
+        val resolverClass = Class.forName(
+            "io.github.proify.lyricon.amprovider.xposed.AppleMusicDexKitResolver",
+            false,
+            cl,
+        )
+        val apks = buildList {
+            info.sourceDir?.let(::add)
+            info.publicSourceDir?.let(::add)
+            info.splitSourceDirs?.let { addAll(it) }
+        }
+        val instance = resolverClass.getDeclaredConstructor(
+            android.app.Application::class.java,
+            ClassLoader::class.java,
+            String::class.java,
+            List::class.java,
+        ).newInstance(application, cl, info.nativeLibraryDir ?: "", apks)
+        val ensure = resolverClass.declaredMethods.firstOrNull { it.name == "ensureDexKitLoaded" }
+            ?: error("ensureDexKitLoaded method not found")
+        ensure.isAccessible = true
+        ensure.invoke(instance)
     }
 
     /**
