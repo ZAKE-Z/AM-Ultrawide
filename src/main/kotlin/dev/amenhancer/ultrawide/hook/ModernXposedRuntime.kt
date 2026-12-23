@@ -96,7 +96,6 @@ object ModernXposedRuntime {
         executable: Executable,
         callback: ModernMethodHook,
         scope: HookRegistrationScope? = null,
-        recordBuiltin: Boolean = true,
     ): Boolean {
         val activeHooks = hooks ?: error("Modern Xposed runtime is not attached to a plugin context")
         val registration = activeHooks.hook(executable, PluginHooks.PRIORITY_DEFAULT, false, object : PluginHook {
@@ -136,15 +135,6 @@ object ModernXposedRuntime {
             }
         })
         scope?.onClose { runCatching { registration.close() } }
-        if (recordBuiltin) {
-            val record = HookRegistrations.register(
-                "AM++UW: ${callback.javaClass.name}",
-                false,
-                target = executable,
-                retained = { scope == null || !scope.isClosed },
-            )
-            scope?.onClose { record.close() }
-        }
         return true
     }
 
