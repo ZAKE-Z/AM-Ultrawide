@@ -120,6 +120,91 @@ class UltrawideSettingsSession(private val context: Context) : PluginSettingsSes
             },
         )
 
+        // Card: 运行状态自诊
+        val diagCard = makeCard(cardColor)
+        val diagHeading = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        diagHeading.addView(View(context).apply {
+            background = GradientDrawable().apply { setColor(accentColor); cornerRadius = dp(2).toFloat() }
+        }, LinearLayout.LayoutParams(dp(4), dp(16)).apply { rightMargin = dp(8) })
+        diagHeading.addView(TextView(context).apply {
+            text = "运行状态"; setTextColor(textPrimary); textSize = 16f; typeface = Typeface.DEFAULT_BOLD
+        })
+        diagCard.addView(diagHeading, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            bottomMargin = dp(6)
+        })
+        fun diagRow(labelText: String, valueText: String, valueColor: Int) {
+            val row = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+            row.addView(TextView(context).apply {
+                text = labelText; setTextColor(textSecondary); textSize = 13f
+            }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            row.addView(TextView(context).apply {
+                text = valueText; setTextColor(valueColor); textSize = 13f; typeface = Typeface.DEFAULT_BOLD
+                gravity = Gravity.END
+            }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.6f))
+            diagCard.addView(row, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(5)
+            })
+        }
+        diagRow("宿主", dev.amenhancer.ultrawide.hook.DiagnosticsState.hostSummary, textPrimary)
+        diagRow("调节器", dev.amenhancer.ultrawide.hook.DiagnosticsState.companionSummary, textPrimary)
+        diagRow("上游双栏", dev.amenhancer.ultrawide.hook.DiagnosticsState.snapshotFlags(),
+            if (dev.amenhancer.ultrawide.hook.DiagnosticsState.upstreamDualPaneDetected) accentColor else Color.rgb(52, 199, 108))
+        for ((feature, detail) in dev.amenhancer.ultrawide.hook.DiagnosticsState.snapshotHealth()) {
+            diagRow(feature, detail, if (detail.startsWith("ACTIVE", true) || detail.startsWith("ENABLED", true)) Color.rgb(52, 199, 108) else textPrimary)
+        }
+        val logText = TextView(context).apply {
+            typeface = Typeface.MONOSPACE
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f)
+            setTextColor(textSecondary)
+            text = dev.amenhancer.ultrawide.hook.DiagnosticsState.snapshotLogs().ifEmpty { "（暂无日志）" }
+        }
+        val logScroller = ScrollView(context).apply {
+            background = GradientDrawable().apply {
+                setColor(if (isDark) Color.argb(60, 0, 0, 0) else Color.argb(18, 0, 0, 0))
+                cornerRadius = dp(10).toFloat()
+            }
+            addView(logText, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        }
+        diagCard.addView(
+            logScroller,
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(220)).apply { topMargin = dp(10) },
+        )
+        diagCard.addView(
+            Button(context).apply {
+                text = "复制日志"
+                isAllCaps = false
+                setTextColor(textPrimary)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                minHeight = 0; minimumHeight = 0
+                setPadding(dp(14), dp(9), dp(14), dp(9))
+                background = GradientDrawable().apply {
+                    setColor(if (isDark) Color.rgb(44, 44, 52) else Color.rgb(236, 238, 242))
+                    cornerRadius = dp(18).toFloat()
+                }
+                setOnClickListener {
+                    runCatching {
+                        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                        clipboard.setPrimaryClip(
+                            android.content.ClipData.newPlainText(
+                                "AM++ Ultrawide logs",
+                                dev.amenhancer.ultrawide.hook.DiagnosticsState.snapshotLogs(),
+                            ),
+                        )
+                        Toast.makeText(context, "日志已复制", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            },
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(10)
+            },
+        )
+        container.addView(
+            diagCard,
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(16)
+            },
+        )
+
         // Card: 调节器 App 状态
         val remoteCard = makeCard(cardColor)
         remoteCard.addView(TextView(context).apply {

@@ -12,6 +12,7 @@ import dev.amenhancer.ultrawide.config.TargetConfigClient
 import dev.amenhancer.ultrawide.hook.AppleMusicHostFactory
 import dev.amenhancer.ultrawide.hook.CarDpiHook
 import dev.amenhancer.ultrawide.hook.CompanionBridge
+import dev.amenhancer.ultrawide.hook.DiagnosticsState
 import dev.amenhancer.ultrawide.hook.DexKitSupport
 import dev.amenhancer.ultrawide.hook.FeatureInstallation
 import dev.amenhancer.ultrawide.hook.LyricsTimingOffsetHook
@@ -24,7 +25,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 /** 插件构建信息（独立模块版由 AGP BuildConfig 生成，插件形态改为常量）。 */
 object UltrawideBuild {
-    const val VERSION_NAME = "1.2.0"
+    const val VERSION_NAME = "1.2.1"
     const val APPLICATION_ID = "dev.amenhancer.ultrawide"
 }
 
@@ -61,6 +62,15 @@ class UltrawidePlugin : AmppPlugin() {
             "AM++ Ultrawide v${UltrawideBuild.VERSION_NAME} loading for Apple Music " +
                 "${context.hostVersionName} (${context.hostVersionCode})",
         )
+        DiagnosticsState.setHost("Apple Music ${context.hostVersionName} (${context.hostVersionCode})")
+        runCatching {
+            val cl = UltrawidePlugin::class.java.classLoader
+            val detected = cl.loadClass("dev.amenhancer.module.hook.FragmentTabletDualPaneSession") != null
+            DiagnosticsState.setUpstreamDualPaneDetected(detected)
+            if (detected) {
+                ModernXposedRuntime.log("upstream AM++ dual-pane module detected on the same classloader")
+            }
+        }
 
         if (!AppleMusicHostFactory.isSupportedHost(classLoader)) {
             throw PluginUnsupportedException(
@@ -74,6 +84,7 @@ class UltrawidePlugin : AmppPlugin() {
         }
         val config = TargetConfigClient(reader) { health ->
             ModernXposedRuntime.log("${health.feature}: ${health.state} - ${health.message} [${health.targetVersion}]")
+            DiagnosticsState.recordHealth(health.feature, health.state.toString(), health.message, health.targetVersion)
         }
 
         CarDpiHook.bindRemotePreferences(settingsPrefs)

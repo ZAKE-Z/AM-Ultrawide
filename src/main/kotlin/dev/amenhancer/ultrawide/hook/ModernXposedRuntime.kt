@@ -164,6 +164,9 @@ object ModernXposedRuntime {
 
     fun log(message: String, error: Throwable? = null) {
         val context = pluginContext
+        DiagnosticsState.appendLog(
+            if (error != null) "$message ← ${error.javaClass.simpleName}: ${error.message.orEmpty()}" else message,
+        )
         if (context != null) {
             context.log(message, error)
         } else if (error == null) {

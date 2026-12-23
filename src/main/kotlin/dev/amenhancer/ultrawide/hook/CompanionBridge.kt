@@ -118,6 +118,7 @@ internal object CompanionBridge {
         editor.putInt(CarDpiHook.KEY_CAR_DPI_VALUE, dpiValue)
         editor.apply()
         lastSignature = signature
+        DiagnosticsState.setCompanion("已连接（广播通道）")
         ModernXposedRuntime.log("remote config applied via broadcast")
         applyPendingToCurrentActivity()
     }
@@ -130,6 +131,7 @@ internal object CompanionBridge {
         }.getOrNull() ?: return false
         if (bundle == null || !bundle.containsKey(CarDpiHook.KEY_BROWSE)) return false
 
+        DiagnosticsState.setCompanion("已连接（Provider 兜底）")
         var signature = bundle.getInt(CarDpiHook.KEY_BROWSE)
         for (key in INT_KEYS) signature = signature * 31 + bundle.getInt(key, 0)
         val dpiEnabled = bundle.getInt(CarDpiHook.KEY_CAR_DPI_ENABLED, 1) == 1
