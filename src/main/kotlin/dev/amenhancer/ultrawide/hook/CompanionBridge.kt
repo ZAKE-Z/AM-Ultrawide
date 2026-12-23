@@ -2,7 +2,12 @@ package dev.amenhancer.ultrawide.hook
 
 import android.app.Activity
 import android.app.Application
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import dev.amenhancer.ultrawide.config.PluginConfigStore
 import java.lang.ref.WeakReference
@@ -10,55 +15,114 @@ import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * 独立调节器 App（dev.amenhancer.module）的配置桥。
+ * 独立调节器 App（dev.amenhancer.ultrawide.remote）的配置桥。
  *
- * 调节器 App 通过 ContentProvider（`content://dev.amenhancer.module.layout`，
- * method = "readLayout"）对外提供布局/投屏 DPI 参数。本桥在插件内以 600ms 轻量轮询：
- * - 调节器未安装 / 未运行：Provider 不可达，插件继续使用自身配置，功能不受影响；
- * - 调节器有改动：写入插件配置并触发当前 Activity 重排，投屏画面即时生效。
+ * 主通道：调节器每次保存参数后发送显式广播
+ * `dev.amenhancer.ultrawide.CONFIG_CHANGED`（setPackage 到 Apple Music），
+ * 本桥动态注册 exported receiver 接收 —— 无需轮询、毫秒级同步；
+ * 接收方是 Apple Music 自己的进程，不受 Android 11+ 包可见性限制。
  *
- * 背景：投屏时打开手机上的 Apple Music 会导致车机端退出，因此完整设置页不可用；
- * 用户在调节器 App 中调整（Apple Music 保持后台），参数经此桥实时到达投屏画面。
+ * 兜底通道：Provider `content://dev.amenhancer.ultrawide.remote.layout`
+ * 轻量轮询（若宿主能解析到该 Provider 则在广播丢失时兜底）。
+ *
+ * 调节器未安装时两者都静默失败，插件继续使用自身配置，功能不受影响。
  */
 internal object CompanionBridge {
-    private val PROVIDER_URI = Uri.parse("content://dev.amenhancer.module.layout")
+    const val ACTION_CONFIG_CHANGED = "dev.amenhancer.ultrawide.CONFIG_CHANGED"
+
+    private val PROVIDER_URI = Uri.parse("content://dev.amenhancer.ultrawide.remote.layout")
 
     private val INT_KEYS = listOf(
         CarDpiHook.KEY_BROWSE, CarDpiHook.KEY_SONG, CarDpiHook.KEY_GAP, CarDpiHook.KEY_LEFT,
         CarDpiHook.KEY_TITLE_OFFSET, CarDpiHook.KEY_LYRICS_OFFSET_MS,
         CarDpiHook.KEY_CONTROLS_TOP_EDGE, CarDpiHook.KEY_CONTROLS_BOTTOM_EDGE,
         CarDpiHook.KEY_CONTROLS_GAP_PM, CarDpiHook.KEY_CONTROLS_GAP_MM, CarDpiHook.KEY_CONTROLS_GAP_MS,
+        CarDpiHook.KEY_CAR_DPI_VALUE,
     )
 
     @Volatile private var lastSignature: Int = Int.MIN_VALUE
     @Volatile private var currentActivity: WeakReference<Activity>? = null
     @Volatile private var appContext: Application? = null
+    @Volatile private var receiverRegistered: Boolean = false
+    private var receiver: BroadcastReceiver? = null
     private val polling = AtomicBoolean(false)
     private val executor = Executors.newSingleThreadExecutor()
 
     fun start(application: Application) {
         appContext = application
+        ensureReceiverRegistered(application)
         if (!polling.compareAndSet(false, true)) return
         executor.execute {
             while (polling.get()) {
                 runCatching { pollNow() }
-                try { Thread.sleep(600) } catch (_: InterruptedException) { return@execute }
+                try { Thread.sleep(2000) } catch (_: InterruptedException) { return@execute }
             }
         }
     }
 
     fun stop() {
         polling.set(false)
+        val context = appContext ?: return
+        receiver?.let {
+            runCatching { context.unregisterReceiver(it) }
+            receiverRegistered = false
+            receiver = null
+        }
     }
 
     fun track(activity: Activity) {
         currentActivity = WeakReference(activity)
     }
 
-    /**
-     * 查询调节器最新参数；有变化时写入插件配置并返回 true（调用方负责应用布局）。
-     * 写回使用增量提交：DPI 键与布局键一并同步，保证两个设置入口最终一致。
-     */
+    fun ensureReceiverRegistered(context: Context) {
+        if (receiverRegistered) return
+        synchronized(this) {
+            if (receiverRegistered) return
+            val app = appContext ?: context.applicationContext
+            runCatching {
+                val filter = IntentFilter(ACTION_CONFIG_CHANGED)
+                val br = object : BroadcastReceiver() {
+                    override fun onReceive(ctx: Context, intent: Intent) {
+                        if (intent.action != ACTION_CONFIG_CHANGED) return
+                        applyExtras(intent.extras)
+                    }
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    app.registerReceiver(br, filter, Context.RECEIVER_EXPORTED)
+                } else {
+                    @Suppress("UnspecifiedRegisterReceiverFlag")
+                    app.registerReceiver(br, filter)
+                }
+                receiver = br
+                receiverRegistered = true
+            }.onFailure {
+                ModernXposedRuntime.log("config broadcast receiver registration failed", it)
+            }
+        }
+    }
+
+    /** 广播参数落地：写入插件配置并即时应用。 */
+    private fun applyExtras(extras: Bundle?) {
+        if (extras == null || !extras.containsKey(CarDpiHook.KEY_BROWSE)) return
+        val editor = PluginConfigStore.preferencesOrNull()?.edit() ?: return
+        var signature = extras.getInt(CarDpiHook.KEY_BROWSE)
+        for (key in INT_KEYS) {
+            val value = extras.getInt(key, 0)
+            signature = signature * 31 + value
+            editor.putInt(key, value)
+        }
+        val dpiEnabled = extras.getBoolean(CarDpiHook.KEY_CAR_DPI_ENABLED, true)
+        val dpiValue = extras.getInt(CarDpiHook.KEY_CAR_DPI_VALUE, CarDpiHook.DEFAULT_CAR_DPI)
+        signature = signature * 31 + dpiValue + (if (dpiEnabled) 1 else 0)
+        editor.putBoolean(CarDpiHook.KEY_CAR_DPI_ENABLED, dpiEnabled)
+        editor.putInt(CarDpiHook.KEY_CAR_DPI_VALUE, dpiValue)
+        editor.apply()
+        lastSignature = signature
+        ModernXposedRuntime.log("remote config applied via broadcast")
+        applyPendingToCurrentActivity()
+    }
+
+    /** Provider 兜底查询；有变化时写入插件配置并返回 true。 */
     fun pollNow(): Boolean {
         val context = appContext ?: return false
         val bundle = runCatching {
@@ -82,7 +146,7 @@ internal object CompanionBridge {
         return true
     }
 
-    /** 轮询到变化后的应用入口：读取插件配置 → 应用布局 → 触发当前 Activity 重排。 */
+    /** 读取插件配置 → 应用布局 → 触发当前 Activity 重排（投屏画面即时生效）。 */
     fun applyPendingToCurrentActivity() {
         val activity = currentActivity?.get() ?: return
         if (activity.isDestroyed || activity.isFinishing) return

@@ -20,6 +20,7 @@ internal object LayoutRefresh : Application.ActivityLifecycleCallbacks {
     override fun onActivityResumed(activity: Activity) {
         val target = WeakReference(activity)
         CompanionBridge.track(activity)
+        runCatching { CompanionBridge.ensureReceiverRegistered(activity) }
         worker.execute {
             runCatching { CompanionBridge.pollNow() }
             val prefs = PluginConfigStore.preferencesOrNull()
