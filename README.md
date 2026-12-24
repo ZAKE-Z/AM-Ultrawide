@@ -6,6 +6,32 @@
 > 本项目自 v1.1.0 起已从「独立 Xposed 模块」转型为 **AM++ 插件**；v2.0.0 面向 Apple Music
 > **7.0.x / 7.1.x** 完成适配与验证。不再 fork 上游 Apple Music 适配代码，也不提供独立模块安装包。
 
+## 界面预览
+
+<p align="center">
+  <img src="docs/images/preview-01-split-home.jpg" alt="分屏主页与右侧迷你播放器" width="49%">
+  <img src="docs/images/preview-02-split-drag.jpg" alt="分屏比例自由拖拽与记忆" width="49%">
+</p>
+<p align="center">
+  <em>左：分屏主页与右侧常驻播放控制 &nbsp;|&nbsp; 右：拖拽调节分屏比例并持久化记忆</em>
+</p>
+
+<p align="center">
+  <img src="docs/images/preview-03-split-album.jpg" alt="分屏专辑详情与右侧播放栏" width="49%">
+  <img src="docs/images/preview-04-player-lyrics.jpg" alt="全屏三栏播放器与实时歌词" width="49%">
+</p>
+<p align="center">
+  <em>左：分屏浏览专辑详情与同步播放栏 &nbsp;|&nbsp; 右：全屏三栏播放器与实时歌词</em>
+</p>
+
+<p align="center">
+  <img src="docs/images/preview-05-player-queue.jpg" alt="全屏三栏待播列表" width="49%">
+  <img src="docs/images/preview-06-lyrics-menu.jpg" alt="歌词翻译与发音菜单" width="49%">
+</p>
+<p align="center">
+  <em>左：右栏无缝切换待播列表 &nbsp;|&nbsp; 右：翻译与发音快捷菜单锚点适配</em>
+</p>
+
 ---
 
 ## 它是什么
