@@ -181,11 +181,14 @@ internal object StandalonePlayerInterop {
         val config = context.resources.configuration
         val drawer = context.resources.getIdentifier("useNavigationDrawer", "bool", ModuleConstants.TARGET_PACKAGE)
         val drawerValue = if (drawer == 0) null else runCatching { context.resources.getBoolean(drawer) }.getOrNull()
+        val metrics = context.resources.displayMetrics
         return buildString {
             append(config.screenWidthDp).append('x').append(config.screenHeightDp).append("dp")
+            append(", px=").append(metrics.widthPixels).append('x').append(metrics.heightPixels)
             if (config.orientation == Configuration.ORIENTATION_LANDSCAPE) append(" landscape")
             else append(" portrait")
             append(", density=").append(config.densityDpi)
+            append(", projection=").append(TabletModeQualifier.isProjectionDisplay(context))
             append(", navigationDrawer=").append(drawerValue)
         }
     }

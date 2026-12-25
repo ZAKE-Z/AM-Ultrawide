@@ -115,6 +115,50 @@ object CarDpiHook {
         dm.scaledDensity = newDensity * fontScale
     }
 
+    /**
+     * Keep Configuration's dp dimensions consistent with the forced density. Changing only
+     * densityDpi leaves screenWidthDp at the old density, which hides Apple Music's w600dp
+     * resources on car projection displays even though the pixel width is unchanged.
+     */
+    private fun applyConfigurationDpi(
+        config: Configuration?,
+        dm: DisplayMetrics?,
+        targetDpi: Int,
+    ) {
+        if (config == null) {
+            applyDpi(dm, targetDpi)
+            return
+        }
+        val sourceDpi = config.densityDpi.takeIf { it > 0 }
+            ?: dm?.densityDpi?.takeIf { it > 0 }
+            ?: DisplayMetrics.DENSITY_DEFAULT
+        val fontScale = config.fontScale.takeIf { it.isFinite() && it > 0f } ?: 1f
+        if (sourceDpi != targetDpi) {
+            val width = AppleMusicDpiOverridePolicy.scaleDp(config.screenWidthDp, sourceDpi, targetDpi)
+            val height = AppleMusicDpiOverridePolicy.scaleDp(config.screenHeightDp, sourceDpi, targetDpi)
+            val smallest = AppleMusicDpiOverridePolicy.scaleDp(
+                config.smallestScreenWidthDp, sourceDpi, targetDpi,
+            )
+            config.screenWidthDp = width
+            config.screenHeightDp = height
+            config.smallestScreenWidthDp = smallest
+            config.screenLayout = AppleMusicDpiOverridePolicy.recomputeScreenLayout(
+                config.screenLayout, width, height,
+            )
+        } else if (config.screenWidthDp > 0 && config.screenHeightDp > 0) {
+            config.screenLayout = AppleMusicDpiOverridePolicy.recomputeScreenLayout(
+                config.screenLayout, config.screenWidthDp, config.screenHeightDp,
+            )
+        }
+        config.densityDpi = targetDpi
+        if (dm != null) {
+            val newDensity = targetDpi / DisplayMetrics.DENSITY_DEFAULT.toFloat()
+            dm.densityDpi = targetDpi
+            dm.density = newDensity
+            dm.scaledDensity = newDensity * fontScale
+        }
+    }
+
     fun install() {
         if (!installed.compareAndSet(false, true)) return
 
@@ -130,7 +174,8 @@ object CarDpiHook {
 
                         val targetDpi = carDpi
                         val newConfig = Configuration(base.resources.configuration)
-                        newConfig.densityDpi = targetDpi
+                        val metrics = DisplayMetrics().also { it.setTo(base.resources.displayMetrics) }
+                        applyConfigurationDpi(newConfig, metrics, targetDpi)
                         param.args[0] = base.createConfigurationContext(newConfig)
                     }
                 })
@@ -147,7 +192,8 @@ object CarDpiHook {
                         inCarDisplay = isVirtual
                         if (!isVirtual || !carDpiEnabled) return
 
-                        (param.args.getOrNull(0) as? Configuration)?.densityDpi = carDpi
+                        val config = param.args.getOrNull(0) as? Configuration ?: return
+                        applyConfigurationDpi(config, null, carDpi)
                     }
                 })
             }
@@ -167,8 +213,11 @@ object CarDpiHook {
                     override fun beforeHookedMethod(param: MethodHookParam) {
                         if (!inCarDisplay || !carDpiEnabled) return
                         val targetDpi = carDpi
-                        (param.args.getOrNull(0) as? Configuration)?.densityDpi = targetDpi
-                        applyDpi(param.args.getOrNull(1) as? DisplayMetrics, targetDpi)
+                        applyConfigurationDpi(
+                            param.args.getOrNull(0) as? Configuration,
+                            param.args.getOrNull(1) as? DisplayMetrics,
+                            targetDpi,
+                        )
                     }
                 })
             }

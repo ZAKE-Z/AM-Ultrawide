@@ -31,8 +31,16 @@ internal object SplitRatioPolicy {
     fun clampRatio(ratio: Float): Float =
         if (!ratio.isFinite()) DEFAULT_RATIO else ratio.coerceIn(MIN_RATIO, MAX_RATIO)
 
-    fun shouldActivate(widthPx: Int, heightPx: Int, density: Float): Boolean {
+    const val MIN_PROJECTION_WIDTH_PX: Int = 800
+
+    fun shouldActivate(
+        widthPx: Int,
+        heightPx: Int,
+        density: Float,
+        projectionDisplay: Boolean = false,
+    ): Boolean {
         if (widthPx <= 0 || heightPx <= 0 || density <= 0f) return false
+        if (projectionDisplay) return widthPx > heightPx && widthPx >= MIN_PROJECTION_WIDTH_PX
         return widthPx > heightPx && widthPx >= (MIN_LANDSCAPE_WIDTH_DP * density).roundToInt()
     }
 

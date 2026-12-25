@@ -1,7 +1,7 @@
 # AM++ Ultrawide（AM++ 宽屏适配插件）
 
 > 面向 **车载投屏（Car+ / Carlink / 车机长条屏）** 与 **超宽横屏设备** 的 AM++ SDK v2 插件。
-> 当前版本：**2.0.2**。
+> 当前版本：**2.0.3**。
 >
 > 本项目自 v1.1.0 起已从「独立 Xposed 模块」转型为 **AM++ 插件**；v2.0.0 面向 Apple Music
 > **7.0.x / 7.1.x** 完成适配与验证。不再 fork 上游 Apple Music 适配代码，也不提供独立模块安装包。
@@ -93,7 +93,7 @@
 ## 安装与使用
 
 1. 在 LSPosed 中安装并启用最新版 **AM++**，作用域勾选 `com.apple.android.music`。
-2. 打开 AM++ 设置 → **插件管理** → 导入 `AM++-Ultrawide-Plugin-2.0.2.zip`。
+2. 打开 AM++ 设置 → **插件管理** → 导入 `AM++-Ultrawide-Plugin-2.0.3.zip`。
 3. 在插件列表确认 **AM++ Ultrawide** 已启用，然后完全重启（强停）Apple Music。
 4. 横屏/超宽屏/车机投屏进入全屏播放器即可看到左右分栏与右侧歌词。
 5. 进入 AM++ 设置 → 插件卡片 → **插件设置**，或点击卡片右上角进入完整设置页。
@@ -192,9 +192,14 @@ src/main/kotlin/dev/amenhancer/ultrawide/
 **Q：安装后没有看到分屏？**
 
 - 确认系统在横屏/投屏副屏且 `screenWidthDp >= 600`（Apple Music 的 `w600dp` 平板资源生效）。
+  2.0.3 起，Car+ / Carlink 等非默认副屏上的横屏会被直接视为投屏宽屏，不再受 DPI 覆盖后
+  `screenWidthDp < 600` 的限制；同时 `CarDpiHook` 会同步缩放配置里的 `screenWidthDp` /
+  `screenHeightDp`，避免 DPI 覆盖后 Apple Music 的 `w600dp` 资源失效。
 - 确认 AM++ 插件卡片中插件处于“运行中/ACTIVE”，且设置里“横屏双栏”开启。
 - 查看日志中是否有 `player_recovery: ACTIVE`、`dual_pane: ACTIVE`；若为 `DEGRADED`，
   日志会给出具体 `step` 失败原因，反馈时请一并附上。
+- 分屏主页激活时日志会出现 `Unified SplitScreenSession activated (1920x720, density=..., projection=true, ratio=...)`；
+  全屏播放器让位给原生三栏时会出现 `Standalone player deferred to native three-column layout`。
 - 更新插件后建议强停并重新打开 Apple Music；必要时代谢缓存会自动按 schema 版本重建。
 
 **Q：手机强制横屏三栏正常，但投屏到车机只显示原版左右两栏？**

@@ -31,6 +31,7 @@ import android.window.OnBackInvokedDispatcher
 import dev.amenhancer.ultrawide.hook.FragmentPlayerBackgroundRecovery
 import dev.amenhancer.ultrawide.hook.ModernXposedRuntime
 import dev.amenhancer.ultrawide.hook.TabletArtworkLayoutPolicy
+import dev.amenhancer.ultrawide.hook.TabletModeQualifier
 import java.util.Collections
 import java.util.IdentityHashMap
 import kotlin.math.abs
@@ -82,6 +83,7 @@ internal class SplitScreenSession(
     private val context: Context = coordinator.context
     private val appContext: Context = context.applicationContext ?: context
     private val density: Float = context.resources.displayMetrics.density
+    private val projectionDisplay: Boolean = TabletModeQualifier.isProjectionDisplay(coordinator)
     private val dividerWidthPx: Int = (2f * density).roundToInt().coerceAtLeast(2)
     private val handleHitWidthPx: Int = (20f * density).roundToInt().coerceAtLeast(18)
     private val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -667,7 +669,7 @@ internal class SplitScreenSession(
         val height = coordinator.height
         if (width <= 0 || height <= 0) return true
 
-        val shouldManage = SplitRatioPolicy.shouldActivate(width, height, density)
+        val shouldManage = SplitRatioPolicy.shouldActivate(width, height, density, projectionDisplay)
         if (!shouldManage) {
             if (mode != UltrawideSplitModeState.Mode.INACTIVE) {
                 evaluateModeAndApply(forceRequestLayout = true)
@@ -790,13 +792,16 @@ internal class SplitScreenSession(
         val height = coordinator.height
         if (width <= 0 || height <= 0) return
 
-        val shouldManage = SplitRatioPolicy.shouldActivate(width, height, density)
+        val shouldManage = SplitRatioPolicy.shouldActivate(width, height, density, projectionDisplay)
         if (shouldManage) {
             if (mode == UltrawideSplitModeState.Mode.INACTIVE) {
                 mode = UltrawideSplitModeState.Mode.SPLIT
                 setImmersiveFullscreen(true)
                 UltrawideSplitModeState.setMode(sheet, mode)
-                ModernXposedRuntime.log("Unified SplitScreenSession activated (${width}x$height, ratio=${dragState.committedRatio})")
+                ModernXposedRuntime.log(
+                    "Unified SplitScreenSession activated (${width}x$height, density=$density, " +
+                        "projection=$projectionDisplay, ratio=${dragState.committedRatio})",
+                )
                 scheduleColdStartRelayoutKicks()
             }
             if (mode == UltrawideSplitModeState.Mode.SPLIT) {
@@ -825,7 +830,9 @@ internal class SplitScreenSession(
             suppressedScrimViews.clear()
             restoreSheetElevation()
             restoreOriginalLayout()
-            ModernXposedRuntime.log("Unified SplitScreenSession deactivated (${width}x$height)")
+            ModernXposedRuntime.log(
+                "Unified SplitScreenSession deactivated (${width}x$height, density=$density, projection=$projectionDisplay)",
+            )
         }
     }
 

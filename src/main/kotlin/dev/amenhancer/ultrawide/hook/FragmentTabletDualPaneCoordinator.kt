@@ -19,6 +19,11 @@ internal object FragmentTabletDualPaneCoordinator {
     fun eligible(context: Context): Boolean {
         val c = context.resources.configuration
         if (!dev.amenhancer.ultrawide.config.TargetConfigClient.currentSettings().dualPaneEnabled) return false
+        // Car projection displays (Car+ / Carlink) are secondary landscape displays whose
+        // overridden DPI can push screenWidthDp below Apple Music's w600dp tablet threshold.
+        // The plugin targets those displays explicitly, so don't let the host resource
+        // qualifier disable the ultrawide layout there.
+        if (TabletModeQualifier.isProjectionLandscape(context)) return true
         val drawer = context.resources.getIdentifier("useNavigationDrawer", "bool", ModuleConstants.TARGET_PACKAGE)
         return c.screenWidthDp >= 600 && c.screenWidthDp > c.screenHeightDp && drawer != 0 && context.resources.getBoolean(drawer)
     }
