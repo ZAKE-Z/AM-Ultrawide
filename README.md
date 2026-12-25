@@ -1,7 +1,7 @@
 # AM++ Ultrawide（AM++ 宽屏适配插件）
 
 > 面向 **车载投屏（Car+ / Carlink / 车机长条屏）** 与 **超宽横屏设备** 的 AM++ SDK v2 插件。
-> 当前版本：**2.0.1**。
+> 当前版本：**2.0.2**。
 >
 > 本项目自 v1.1.0 起已从「独立 Xposed 模块」转型为 **AM++ 插件**；v2.0.0 面向 Apple Music
 > **7.0.x / 7.1.x** 完成适配与验证。不再 fork 上游 Apple Music 适配代码，也不提供独立模块安装包。
@@ -93,7 +93,7 @@
 ## 安装与使用
 
 1. 在 LSPosed 中安装并启用最新版 **AM++**，作用域勾选 `com.apple.android.music`。
-2. 打开 AM++ 设置 → **插件管理** → 导入 `AM++-Ultrawide-Plugin-2.0.1.zip`。
+2. 打开 AM++ 设置 → **插件管理** → 导入 `AM++-Ultrawide-Plugin-2.0.2.zip`。
 3. 在插件列表确认 **AM++ Ultrawide** 已启用，然后完全重启（强停）Apple Music。
 4. 横屏/超宽屏/车机投屏进入全屏播放器即可看到左右分栏与右侧歌词。
 5. 进入 AM++ 设置 → 插件卡片 → **插件设置**，或点击卡片右上角进入完整设置页。
@@ -146,6 +146,7 @@ src/main/kotlin/dev/amenhancer/ultrawide/
 │   ├── FeatureInstallation.kt      # PlayerRecovery / DualPane / DPI 安装流水线
 │   ├── DynamicAppleMusicResolver.kt# 7.x 动态发现（反射 + DexKit）与缓存
 │   ├── Fragment*                   # Fragment 播放器契约、双栏会话、歌词/视频/恢复
+│   ├── StandalonePlayerInterop.kt  # 宽屏时让上游独立 Compose 播放器让位给原生三栏
 │   ├── Tablet*                     # 横屏布局、歌词排版、几何策略
 │   ├── tabletmedia/                # 三栏 UI、控件、音量、输出与播放模式
 │   ├── splitscreen/                # 分屏协调器、BottomSheet 桥、右侧播放器布局
@@ -195,6 +196,16 @@ src/main/kotlin/dev/amenhancer/ultrawide/
 - 查看日志中是否有 `player_recovery: ACTIVE`、`dual_pane: ACTIVE`；若为 `DEGRADED`，
   日志会给出具体 `step` 失败原因，反馈时请一并附上。
 - 更新插件后建议强停并重新打开 Apple Music；必要时代谢缓存会自动按 schema 版本重建。
+
+**Q：手机强制横屏三栏正常，但投屏到车机只显示原版左右两栏？**
+
+上游 AM++ 1.7.x 在 Apple Music 7.1.x 上会启用独立的 Compose 播放器（`StandalonePlayerSession`），
+它在展开时会接管原生 `player_root`，在车机等投屏副屏上按自带的 Portrait/Narrow/Tablet 两栏规则绘制，
+从而遮住插件的原生三栏布局。2.0.2 新增 `StandalonePlayerInterop`：当插件的双栏/超宽布局可用
+（`dualPaneEnabled` 且宽屏 `w600dp` 横屏）时，拦截上游独立播放器的展开回调、迷你播放器拖拽接管与
+配置切换后的残留所有权，把展开播放器交还给原生 Fragment 布局，由插件继续绘制三栏；竖屏或不符合
+宽屏条件时仍保留上游独立播放器。日志中会出现 `Standalone player interop installed` 以及
+`Standalone player deferred to native three-column layout`。
 
 **Q：不安装独立调节器 App 可以用吗？**
 

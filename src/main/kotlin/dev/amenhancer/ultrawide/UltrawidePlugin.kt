@@ -18,6 +18,7 @@ import dev.amenhancer.ultrawide.hook.FeatureInstallation
 import dev.amenhancer.ultrawide.hook.LyricsTimingOffsetHook
 import dev.amenhancer.ultrawide.hook.ModernXposedRuntime
 import dev.amenhancer.ultrawide.hook.PluginConflictQuiet
+import dev.amenhancer.ultrawide.hook.StandalonePlayerInterop
 import dev.amenhancer.ultrawide.hook.TabletArtworkLayoutPolicy
 import dev.amenhancer.ultrawide.hook.LayoutRefresh
 import dev.amenhancer.ultrawide.ui.UltrawideSettingsSession
@@ -26,7 +27,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 /** 插件构建信息（独立模块版由 AGP BuildConfig 生成，插件形态改为常量）。 */
 object UltrawideBuild {
-    const val VERSION_NAME = "2.0.1"
+    const val VERSION_NAME = "2.0.2"
     const val APPLICATION_ID = "dev.amenhancer.ultrawide"
 }
 
@@ -118,6 +119,8 @@ class UltrawidePlugin : AmppPlugin() {
                 targetClassLoader = classLoader,
             )
         }.onFailure { ModernXposedRuntime.log("installEmbedded failed open", it) }
+        runCatching { StandalonePlayerInterop.install(classLoader) }
+            .onFailure { ModernXposedRuntime.log("StandalonePlayerInterop install failed open", it) }
         PluginConflictQuiet.markOwnRegistrationsObserved()
 
         initialized.set(true)
