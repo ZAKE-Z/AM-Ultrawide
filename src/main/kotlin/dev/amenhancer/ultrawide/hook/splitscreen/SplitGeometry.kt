@@ -40,7 +40,9 @@ internal object SplitRatioPolicy {
         projectionDisplay: Boolean = false,
     ): Boolean {
         if (widthPx <= 0 || heightPx <= 0 || density <= 0f) return false
-        if (projectionDisplay) return widthPx > heightPx && widthPx >= MIN_PROJECTION_WIDTH_PX
+        val carShape = widthPx > heightPx && widthPx >= 1200 &&
+            widthPx.toFloat() / heightPx.toFloat() >= 2.0f
+        if (projectionDisplay || carShape) return widthPx > heightPx && widthPx >= MIN_PROJECTION_WIDTH_PX
         return widthPx > heightPx && widthPx >= (MIN_LANDSCAPE_WIDTH_DP * density).roundToInt()
     }
 

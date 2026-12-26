@@ -54,6 +54,7 @@ object CarDpiHook {
     const val MAX_CAR_DPI = 960
 
     private val installed = AtomicBoolean(false)
+    private val carConfigLogged = AtomicBoolean(false)
 
     @Volatile
     private var inCarDisplay = false
@@ -173,9 +174,18 @@ object CarDpiHook {
                         if (!isVirtual || !carDpiEnabled) return
 
                         val targetDpi = carDpi
-                        val newConfig = Configuration(base.resources.configuration)
-                        val metrics = DisplayMetrics().also { it.setTo(base.resources.displayMetrics) }
+                        val baseConfig = base.resources.configuration
+                        val baseMetrics = base.resources.displayMetrics
+                        val newConfig = Configuration(baseConfig)
+                        val metrics = DisplayMetrics().also { it.setTo(baseMetrics) }
                         applyConfigurationDpi(newConfig, metrics, targetDpi)
+                        if (carConfigLogged.compareAndSet(false, true)) {
+                            ModernXposedRuntime.log(
+                                "CarDpiHook projection display config: px=${baseMetrics.widthPixels}x${baseMetrics.heightPixels} " +
+                                    "from=${baseConfig.screenWidthDp}x${baseConfig.screenHeightDp}@${baseConfig.densityDpi} " +
+                                    "to=${newConfig.screenWidthDp}x${newConfig.screenHeightDp}@${newConfig.densityDpi}",
+                            )
+                        }
                         param.args[0] = base.createConfigurationContext(newConfig)
                     }
                 })

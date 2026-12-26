@@ -68,15 +68,21 @@ internal object StandalonePlayerInterop {
                     val session = param.thisObject ?: return
                     val context = sessionContext(session, rootField, sessionClass) ?: return
                     val description = describe(context)
+                    val eligible = runCatching { FragmentTabletDualPaneCoordinator.eligible(context) }.getOrDefault(false)
+                    val wideTarget = TabletModeQualifier.isWideLayoutTarget(context)
+                    val nativeActive = runCatching { FragmentTabletDualPaneCoordinator.hasInstalledSession(context) }.getOrDefault(false)
                     if (!shouldDeferToNative(context)) {
-                        val decision = "keep:$description"
+                        val decision = "keep:$description:eligible=$eligible:wide=$wideTarget:native=$nativeActive"
                         if (lastOpenDecision.getAndSet(decision) != decision) {
-                            ModernXposedRuntime.log("Standalone player kept for layout ($description, eligible=false)")
+                            ModernXposedRuntime.log(
+                                "Standalone player kept for layout ($description, eligible=$eligible, " +
+                                    "wideTarget=$wideTarget, nativeActive=$nativeActive)",
+                            )
                         }
                         return
                     }
                     param.result = false
-                    val decision = "defer:$description"
+                    val decision = "defer:$description:eligible=$eligible:wide=$wideTarget:native=$nativeActive"
                     if (lastOpenDecision.getAndSet(decision) != decision) {
                         ModernXposedRuntime.log(
                             "Standalone player deferred to native three-column layout ($description)",
@@ -151,9 +157,16 @@ internal object StandalonePlayerInterop {
         )
     }
 
-    /** Same eligibility as the native Fragment dual-pane layout; otherwise leave upstream alone. */
-    private fun shouldDeferToNative(context: Context): Boolean =
-        runCatching { FragmentTabletDualPaneCoordinator.eligible(context) }.getOrDefault(false)
+    /**
+     * Same eligibility as the native Fragment dual-pane layout; otherwise leave upstream alone.
+     * On car/ultrawide projection displays also require the native three-column session to be
+     * actually installed, so a failed native layout never leaves Apple Music with no AM++ player.
+     */
+    private fun shouldDeferToNative(context: Context): Boolean = runCatching {
+        if (!FragmentTabletDualPaneCoordinator.eligible(context)) return@runCatching false
+        if (!TabletModeQualifier.isWideLayoutTarget(context)) return@runCatching true
+        FragmentTabletDualPaneCoordinator.hasInstalledSession(context)
+    }.getOrDefault(false)
 
     private fun isOwned(owner: Any): Boolean = runCatching {
         owner.javaClass.methods.firstOrNull { it.name == "getOwned" && it.parameterCount == 0 }

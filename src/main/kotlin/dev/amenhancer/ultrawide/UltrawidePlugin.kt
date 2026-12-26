@@ -27,7 +27,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 /** 插件构建信息（独立模块版由 AGP BuildConfig 生成，插件形态改为常量）。 */
 object UltrawideBuild {
-    const val VERSION_NAME = "2.0.3"
+    const val VERSION_NAME = "2.0.4"
     const val APPLICATION_ID = "dev.amenhancer.ultrawide"
 }
 

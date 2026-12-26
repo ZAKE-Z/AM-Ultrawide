@@ -15,17 +15,45 @@ internal object FragmentTabletDualPaneCoordinator {
     private val failed = WeakHashMap<Any, Boolean>()
 
     private val progressValues = WeakHashMap<Any, Float>()
+    private val lastEligibility = WeakHashMap<Any, String>()
     fun progress(owner: Any): Float? = progressValues[owner]
+
     fun eligible(context: Context): Boolean {
         val c = context.resources.configuration
         if (!dev.amenhancer.ultrawide.config.TargetConfigClient.currentSettings().dualPaneEnabled) return false
-        // Car projection displays (Car+ / Carlink) are secondary landscape displays whose
-        // overridden DPI can push screenWidthDp below Apple Music's w600dp tablet threshold.
-        // The plugin targets those displays explicitly, so don't let the host resource
-        // qualifier disable the ultrawide layout there.
-        if (TabletModeQualifier.isProjectionLandscape(context)) return true
+        // Car projection displays (Car+ / Carlink) and ultrawide car-shaped windows are supported
+        // explicitly, even when a DPI override or phone-style resource configuration pushes
+        // screenWidthDp / useNavigationDrawer below Apple Music's w600dp tablet threshold.
+        if (TabletModeQualifier.isWideLayoutTarget(context)) return true
         val drawer = context.resources.getIdentifier("useNavigationDrawer", "bool", ModuleConstants.TARGET_PACKAGE)
         return c.screenWidthDp >= 600 && c.screenWidthDp > c.screenHeightDp && drawer != 0 && context.resources.getBoolean(drawer)
+    }
+
+    /** True only when a native three-column session is actually installed for this Activity/display. */
+    fun hasInstalledSession(context: Context): Boolean {
+        val activity = TabletModeQualifier.activityOf(context)
+        val displayId = TabletModeQualifier.displayId(context)
+        return synchronized(sessions) {
+            sessions.values.any { session ->
+                session.installed && failed[session.controller] != true &&
+                    if (activity != null) {
+                        TabletModeQualifier.activityOf(session.root.context) === activity
+                    } else {
+                        TabletModeQualifier.displayId(session.root.context) == displayId
+                    }
+            }
+        }
+    }
+
+    private fun eligibilitySummary(context: Context, root: View): String {
+        val c = context.resources.configuration
+        val m = context.resources.displayMetrics
+        val drawer = context.resources.getIdentifier("useNavigationDrawer", "bool", ModuleConstants.TARGET_PACKAGE)
+        val drawerValue = if (drawer == 0) null else runCatching { context.resources.getBoolean(drawer) }.getOrNull()
+        return "eligible=${eligible(context)} px=${m.widthPixels}x${m.heightPixels} " +
+            "dp=${c.screenWidthDp}x${c.screenHeightDp} density=${c.densityDpi} " +
+            "projection=${TabletModeQualifier.isProjectionDisplay(root)} wide=${TabletModeQualifier.isWideLandscape(context)} " +
+            "drawer=$drawerValue root=${root.width}x${root.height}"
     }
     fun install(context: Context, loader: ClassLoader, profile: AppleMusicHostProfile, registration: HookRegistrationScope) {
         this.registration = registration
@@ -162,6 +190,10 @@ internal object FragmentTabletDualPaneCoordinator {
     private fun reconcile(owner: Any) {
         val root = roots[owner] ?: return
         if (!root.isAttachedToWindow) return
+        val summary = eligibilitySummary(root.context, root)
+        if (lastEligibility.put(owner, summary) != summary) {
+            ModernXposedRuntime.log("dual-pane reconcile: $summary")
+        }
         guarded(owner) {
             if (!eligible(root.context) || failed[owner] == true) {
                 sessions[owner]?.restore()
