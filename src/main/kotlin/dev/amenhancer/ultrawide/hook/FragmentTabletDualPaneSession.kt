@@ -351,7 +351,7 @@ internal class FragmentTabletDualPaneSession(val controller: Any, val root: View
         wrapper.addView(songHost, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         wrapper.addView(right, FrameLayout.LayoutParams(1, ViewGroup.LayoutParams.MATCH_PARENT, Gravity.RIGHT))
         installed = true
-        if (FragmentTabletDualPaneCoordinator.eligible(root.context)) suppressHostBottomDivider()
+        if (FragmentTabletDualPaneCoordinator.eligible(root)) suppressHostBottomDivider()
         slide = currentSlide()
         ensureSplitModeRegistered()
         layoutPanes(player.width)
@@ -416,7 +416,7 @@ internal class FragmentTabletDualPaneSession(val controller: Any, val root: View
             if (right.alpha != 0f) right.alpha = 0f
             return
         }
-        val dualPane = FragmentTabletDualPaneCoordinator.eligible(root.context)
+        val dualPane = FragmentTabletDualPaneCoordinator.eligible(root)
         val density = root.resources.displayMetrics.density
         val sideGap = if (DualPaneLayoutVariant.switcher) 0
             else (TabletDualPaneLayoutPolicy.SONG_HOST_SIDE_MARGIN_DP * density).toInt()
@@ -460,7 +460,7 @@ internal class FragmentTabletDualPaneSession(val controller: Any, val root: View
             native.onCommit.invoke(tx, Runnable {
                 pending = false
                 if (!destroyed) runCatching(action).onFailure { FragmentTabletDualPaneCoordinator.fail(controller, it) }
-                if (!destroyed && !FragmentTabletDualPaneCoordinator.eligible(root.context)) root.post { restore() }
+                if (!destroyed && !FragmentTabletDualPaneCoordinator.eligible(root)) root.post { restore() }
             })
             native.commit.invoke(tx, false)
         } catch (error: Throwable) { pending = false; closing = false; throw error }
@@ -481,7 +481,7 @@ internal class FragmentTabletDualPaneSession(val controller: Any, val root: View
                 squareExpandedBackgroundCorners()
                 return true
             }
-            if (!FragmentTabletDualPaneCoordinator.eligible(root.context)) {
+            if (!FragmentTabletDualPaneCoordinator.eligible(root)) {
                 keepExpandedCoverSize(false)
                 songColumn?.fullscreen(false)
                 root.post { restore() }
@@ -759,7 +759,7 @@ internal class FragmentTabletDualPaneSession(val controller: Any, val root: View
         val song = (paneField.get(controller) as? Enum<*>)?.name == "SONG"
         if (!controlsDirty && player.width == controlsWidth && player.height == controlsHeight &&
             density == controlsDensity && insets == controlsInsets && songColumn?.readyForPane(song) == true) return false
-        if (!FragmentTabletDualPaneCoordinator.eligible(root.context)) return false
+        if (!FragmentTabletDualPaneCoordinator.eligible(root)) return false
         return runCatching {
             ensureComponents()
             // Capture native right-tool baselines before taking ownership of bounds,
@@ -796,13 +796,13 @@ internal class FragmentTabletDualPaneSession(val controller: Any, val root: View
         if (!installed || closing || destroyed || splitDocked) return
         var candidate: View? = view
         while (candidate != null && candidate !== songHost) candidate = candidate.parent as? View
-        if (candidate !== songHost || !FragmentTabletDualPaneCoordinator.eligible(root.context)) return
+        if (candidate !== songHost || !FragmentTabletDualPaneCoordinator.eligible(root)) return
         val group = view.parent as? View ?: view
         if (prepareComponents(group)) { root.requestLayout(); root.postInvalidateOnAnimation() }
     }
 
     private fun prepareSongLayout() {
-        if (!installed || destroyed || closing || !FragmentTabletDualPaneCoordinator.eligible(root.context)) return
+        if (!installed || destroyed || closing || !FragmentTabletDualPaneCoordinator.eligible(root)) return
         val layout = songRuntime?.contract ?: return
         val container = find(songHost, layout.containerResource) as? ViewGroup ?: return
         val session = checkNotNull(songLayoutSessions).bind(container, root.resources.configuration.hashCode().toLong())

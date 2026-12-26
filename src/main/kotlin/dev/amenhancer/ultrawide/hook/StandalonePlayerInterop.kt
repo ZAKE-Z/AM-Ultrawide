@@ -66,12 +66,18 @@ internal object StandalonePlayerInterop {
             ModernXposedRuntime.hookMethod(open, object : ModernMethodHook() {
                 override fun beforeHookedMethod(param: MethodHookParam) {
                     val session = param.thisObject ?: return
+                    val root = runCatching { rootField.get(session) as? View }.getOrNull()
                     val context = sessionContext(session, rootField, sessionClass) ?: return
-                    val description = describe(context)
-                    val eligible = runCatching { FragmentTabletDualPaneCoordinator.eligible(context) }.getOrDefault(false)
-                    val wideTarget = TabletModeQualifier.isWideLayoutTarget(context)
+                    val width = root?.width ?: 0
+                    val height = root?.height ?: 0
+                    val description = describe(context) + ", root=${width}x$height"
+                    val eligible = runCatching {
+                        FragmentTabletDualPaneCoordinator.eligible(context, width, height)
+                    }.getOrDefault(false)
+                    val wideTarget = TabletModeQualifier.isWideLayoutTarget(context) ||
+                        TabletModeQualifier.isUltrawideShape(width, height)
                     val nativeActive = runCatching { FragmentTabletDualPaneCoordinator.hasInstalledSession(context) }.getOrDefault(false)
-                    if (!shouldDeferToNative(context)) {
+                    if (!shouldDeferToNative(context, root)) {
                         val decision = "keep:$description:eligible=$eligible:wide=$wideTarget:native=$nativeActive"
                         if (lastOpenDecision.getAndSet(decision) != decision) {
                             ModernXposedRuntime.log(
@@ -85,7 +91,8 @@ internal object StandalonePlayerInterop {
                     val decision = "defer:$description:eligible=$eligible:wide=$wideTarget:native=$nativeActive"
                     if (lastOpenDecision.getAndSet(decision) != decision) {
                         ModernXposedRuntime.log(
-                            "Standalone player deferred to native three-column layout ($description)",
+                            "Standalone player deferred to native three-column layout ($description, " +
+                                "eligible=$eligible, wideTarget=$wideTarget, nativeActive=$nativeActive)",
                         )
                     }
                 }
@@ -99,8 +106,9 @@ internal object StandalonePlayerInterop {
             ModernXposedRuntime.hookMethod(touch, object : ModernMethodHook() {
                 override fun beforeHookedMethod(param: MethodHookParam) {
                     val session = param.thisObject ?: return
+                    val root = runCatching { rootField.get(session) as? View }.getOrNull()
                     val context = sessionContext(session, rootField, sessionClass) ?: return
-                    if (!shouldDeferToNative(context)) return
+                    if (!shouldDeferToNative(context, root)) return
                     // Mini-player drag gestures normally bypass open() and take over the
                     // native sheet directly; hand them back to the native Fragment player.
                     param.result = null
@@ -119,8 +127,9 @@ internal object StandalonePlayerInterop {
                     ModernXposedRuntime.hookMethod(refresh, object : ModernMethodHook() {
                         override fun afterHookedMethod(param: MethodHookParam) {
                             val session = param.thisObject ?: return
+                            val root = runCatching { rootField.get(session) as? View }.getOrNull()
                             val context = sessionContext(session, rootField, sessionClass) ?: return
-                            if (!shouldDeferToNative(context)) return
+                            if (!shouldDeferToNative(context, root)) return
                             val owner = runCatching { ownership.get(session) }.getOrNull() ?: return
                             if (!isOwned(owner)) return
                             // Rotation or late display attach can leave an already-expanded
@@ -162,9 +171,13 @@ internal object StandalonePlayerInterop {
      * On car/ultrawide projection displays also require the native three-column session to be
      * actually installed, so a failed native layout never leaves Apple Music with no AM++ player.
      */
-    private fun shouldDeferToNative(context: Context): Boolean = runCatching {
-        if (!FragmentTabletDualPaneCoordinator.eligible(context)) return@runCatching false
-        if (!TabletModeQualifier.isWideLayoutTarget(context)) return@runCatching true
+    private fun shouldDeferToNative(context: Context, root: View?): Boolean = runCatching {
+        val width = root?.width ?: 0
+        val height = root?.height ?: 0
+        if (!FragmentTabletDualPaneCoordinator.eligible(context, width, height)) return@runCatching false
+        val wideTarget = TabletModeQualifier.isWideLayoutTarget(context) ||
+            TabletModeQualifier.isUltrawideShape(width, height)
+        if (!wideTarget) return@runCatching true
         FragmentTabletDualPaneCoordinator.hasInstalledSession(context)
     }.getOrDefault(false)
 

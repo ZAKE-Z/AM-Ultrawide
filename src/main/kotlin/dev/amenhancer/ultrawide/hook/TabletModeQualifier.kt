@@ -7,6 +7,7 @@ import android.content.res.Configuration
 import android.os.Build
 import android.view.Display
 import android.view.View
+import android.view.WindowManager
 import dev.amenhancer.ultrawide.ModuleConstants
 import dev.amenhancer.ultrawide.config.TargetConfigClient
 
@@ -50,7 +51,15 @@ object TabletModeQualifier {
      */
     fun isWideLandscape(context: Context): Boolean {
         val metrics = context.resources.displayMetrics
-        return isUltrawideShape(metrics.widthPixels, metrics.heightPixels)
+        if (isUltrawideShape(metrics.widthPixels, metrics.heightPixels)) return true
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            runCatching {
+                val wm = context.getSystemService(WindowManager::class.java)
+                val bounds = wm?.currentWindowMetrics?.bounds
+                if (bounds != null && isUltrawideShape(bounds.width(), bounds.height())) return true
+            }
+        }
+        return false
     }
 
     fun isWideLayoutTarget(context: Context): Boolean =
@@ -58,7 +67,7 @@ object TabletModeQualifier {
 
     fun isUltrawideShape(widthPx: Int, heightPx: Int): Boolean {
         if (widthPx <= 0 || heightPx <= 0 || widthPx <= heightPx) return false
-        return widthPx >= 1200 && widthPx.toFloat() / heightPx.toFloat() >= 2.0f
+        return widthPx >= heightPx * 2L
     }
 
     private fun isLandscape(context: Context, viewWidth: Int = 0, viewHeight: Int = 0): Boolean {

@@ -18,16 +18,19 @@ internal object FragmentTabletDualPaneCoordinator {
     private val lastEligibility = WeakHashMap<Any, String>()
     fun progress(owner: Any): Float? = progressValues[owner]
 
-    fun eligible(context: Context): Boolean {
+    fun eligible(context: Context, widthPx: Int = 0, heightPx: Int = 0): Boolean {
         val c = context.resources.configuration
         if (!dev.amenhancer.ultrawide.config.TargetConfigClient.currentSettings().dualPaneEnabled) return false
-        // Car projection displays (Car+ / Carlink) and ultrawide car-shaped windows are supported
-        // explicitly, even when a DPI override or phone-style resource configuration pushes
-        // screenWidthDp / useNavigationDrawer below Apple Music's w600dp tablet threshold.
-        if (TabletModeQualifier.isWideLayoutTarget(context)) return true
+        // Car projection displays (Car+ / Carlink) and ultrawide windows (width >= 2 x height)
+        // are supported explicitly, even when a DPI override or phone-style resource
+        // configuration pushes screenWidthDp / useNavigationDrawer below w600dp.
+        if (TabletModeQualifier.isWideLayoutTarget(context) ||
+            TabletModeQualifier.isUltrawideShape(widthPx, heightPx)) return true
         val drawer = context.resources.getIdentifier("useNavigationDrawer", "bool", ModuleConstants.TARGET_PACKAGE)
         return c.screenWidthDp >= 600 && c.screenWidthDp > c.screenHeightDp && drawer != 0 && context.resources.getBoolean(drawer)
     }
+
+    fun eligible(root: View): Boolean = eligible(root.context, root.width, root.height)
 
     /** True only when a native three-column session is actually installed for this Activity/display. */
     fun hasInstalledSession(context: Context): Boolean {
@@ -50,7 +53,7 @@ internal object FragmentTabletDualPaneCoordinator {
         val m = context.resources.displayMetrics
         val drawer = context.resources.getIdentifier("useNavigationDrawer", "bool", ModuleConstants.TARGET_PACKAGE)
         val drawerValue = if (drawer == 0) null else runCatching { context.resources.getBoolean(drawer) }.getOrNull()
-        return "eligible=${eligible(context)} px=${m.widthPixels}x${m.heightPixels} " +
+        return "eligible=${eligible(context, root.width, root.height)} px=${m.widthPixels}x${m.heightPixels} " +
             "dp=${c.screenWidthDp}x${c.screenHeightDp} density=${c.densityDpi} " +
             "projection=${TabletModeQualifier.isProjectionDisplay(root)} wide=${TabletModeQualifier.isWideLandscape(context)} " +
             "drawer=$drawerValue root=${root.width}x${root.height}"
@@ -86,7 +89,7 @@ internal object FragmentTabletDualPaneCoordinator {
                 if (param.throwable != null) return
                 val view = param.args.firstOrNull() as? View ?: return
                 val owner = param.thisObject?.let { native.parent.invoke(it) } ?: return
-                sessions[owner]?.takeIf { eligible(view.context) }?.prepareComponents(view, param.thisObject)
+                sessions[owner]?.takeIf { eligible(view.context, view.width, view.height) }?.prepareComponents(view, param.thisObject)
             }
         })
         hook(native.initialize, object : ModernMethodHook() {
@@ -106,7 +109,7 @@ internal object FragmentTabletDualPaneCoordinator {
                 val root = param.result as? ViewGroup ?: return
                 roots[owner] = root
                 // Saved right-pane fragments must find the same container before view restoration.
-                if (eligible(root.context) || param.args.getOrNull(2) != null) guarded(owner) {
+                if (eligible(root) || param.args.getOrNull(2) != null) guarded(owner) {
                     sessions.getOrPut(owner) { FragmentTabletDualPaneSession(owner, root, native, songLayoutRuntime, videoContract) }.prepare()
                 }
                 root.addOnLayoutChangeListener { _, l, t, r, b, oldL, oldT, oldR, oldB ->
@@ -119,7 +122,7 @@ internal object FragmentTabletDualPaneCoordinator {
             override fun beforeHookedMethod(param: MethodHookParam) {
                 val owner = param.thisObject ?: return
                 val session = sessions[owner] ?: return
-                if (!session.installed || !eligible(session.root.context)) return
+                if (!session.installed || !eligible(session.root)) return
                 val requested = (param.args[0] as? Enum<*>)?.name ?: return
                 // Only lyrics are fixed on the right for the three-column layout. In the
                 // switcher variant the playlist also lives there, so QUEUE is routed to the
@@ -195,7 +198,7 @@ internal object FragmentTabletDualPaneCoordinator {
             ModernXposedRuntime.log("dual-pane reconcile: $summary")
         }
         guarded(owner) {
-            if (!eligible(root.context) || failed[owner] == true) {
+            if (!eligible(root) || failed[owner] == true) {
                 sessions[owner]?.restore()
             } else {
                 val session = sessions.getOrPut(owner) { FragmentTabletDualPaneSession(owner, root, contract, songLayoutRuntime, videoContract) }
@@ -228,11 +231,11 @@ internal object FragmentTabletDualPaneCoordinator {
 
     /** Recovery and native sizing share the owned slot, even before its new params remeasure. */
     fun artworkSize(cover: View): android.util.Size? = sessions.values.firstNotNullOfOrNull { session ->
-        if (failed[session.controller] != true && eligible(session.root.context)) session.artworkSize(cover) else null
+        if (failed[session.controller] != true && eligible(session.root)) session.artworkSize(cover) else null
     }
-    fun active(player: View?): Boolean = sessions.values.any { it.installed && it.player === player && failed[it.controller] != true && eligible(it.root.context) }
+    fun active(player: View?): Boolean = sessions.values.any { it.installed && it.player === player && failed[it.controller] != true && eligible(it.root) }
     fun activeController(owner: Any): Boolean = sessions[owner]?.let {
-        it.installed && failed[owner] != true && eligible(it.root.context)
+        it.installed && failed[owner] != true && eligible(it.root)
     } == true
-    fun coverReady(player: View?): Boolean = sessions.values.any { it.installed && it.player === player && failed[it.controller] != true && eligible(it.root.context) && it.nativeCoverReady() }
+    fun coverReady(player: View?): Boolean = sessions.values.any { it.installed && it.player === player && failed[it.controller] != true && eligible(it.root) && it.nativeCoverReady() }
 }
