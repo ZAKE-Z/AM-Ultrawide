@@ -83,6 +83,14 @@ internal class BetaLyricsPaneRuntime(private val lyricsClass: Class<*>,
         registration.onClose { sessions.values.toList().forEach(Session::close); sessions.clear() }
     }
 
+    fun attachExisting(fragment: Any) {
+        if (!lyricsClass.isInstance(fragment) || !dedicated(fragment)) return
+        if (sessions.containsKey(fragment)) return
+        val root = runCatching { native.getView.invoke(fragment) as? View }.getOrNull() ?: return
+        if (runCatching { native.bindingField.get(fragment) }.getOrNull() == null) return
+        guarded { sessions.remove(fragment)?.close(); sessions[fragment] = Session(fragment, root).also { it.start() } }
+    }
+
     private fun dedicated(fragment: Any): Boolean = runCatching {
         native.fragmentId.invoke(fragment) == FragmentDualPanePolicy.RIGHT_HOST_ID
     }.getOrDefault(false)

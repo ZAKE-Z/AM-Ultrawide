@@ -71,6 +71,7 @@ internal object FragmentTabletDualPaneCoordinator {
         val lyricsClass = native.lyrics
         val visual = BetaLyricsPaneRuntime(lyricsClass, bindings.karaoke, bindings.lyrics)
         visual.validate()
+        lyricsRuntime = visual
         songLayoutRuntime?.install(registration)
         FragmentTabletVideoHandoff(bindings.video).install(registration)
         visual.install(registration)
@@ -152,6 +153,7 @@ internal object FragmentTabletDualPaneCoordinator {
     private lateinit var contract: FragmentDualPaneContract
     private lateinit var videoContract: FragmentTabletVideoContract
     private var songLayoutRuntime: FragmentTabletSongLayoutRuntime? = null
+    private var lyricsRuntime: BetaLyricsPaneRuntime? = null
     private fun hook(method: java.lang.reflect.Method, callback: ModernMethodHook) {
         check(ModernXposedRuntime.hookMethod(method, callback, registration)) { "Reference dual-pane hook failed: $method" }
     }
@@ -178,6 +180,22 @@ internal object FragmentTabletDualPaneCoordinator {
                 }
             }
         })
+    }
+
+    /** Catch up when PlayerMainFragment.onCreateView fired before these hooks were installed. */
+    fun attachExisting(owner: Any, root: ViewGroup) {
+        if (!this::contract.isInitialized) return
+        if (!contract.controller.isInstance(owner)) return
+        if (roots[owner] === root) return
+        roots[owner] = root
+        root.addOnLayoutChangeListener { _, l, t, r, b, oldL, oldT, oldR, oldB ->
+            if (r - l != oldR - oldL || b - t != oldB - oldT) root.post { reconcile(owner) }
+        }
+        root.post { reconcile(owner) }
+    }
+
+    fun attachExistingLyrics(fragment: Any) {
+        lyricsRuntime?.attachExisting(fragment)
     }
 
     private fun guarded(owner: Any, block: () -> Unit) {

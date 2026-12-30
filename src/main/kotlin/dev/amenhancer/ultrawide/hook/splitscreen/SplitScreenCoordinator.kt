@@ -28,6 +28,8 @@ internal object SplitScreenCoordinator {
 
     private val sessionsLock = Any()
     private val sessions = WeakHashMap<Any, SplitScreenSession>()
+    private var contentFragmentClass: Class<*>? = null
+    private var bottomSheetBridge: BottomSheetBridge? = null
 
     @Volatile
     private var activeSessions: Array<SplitScreenSession> = emptyArray()
@@ -40,6 +42,8 @@ internal object SplitScreenCoordinator {
     ) {
         val contentFragmentClass = runCatching { loader.loadClass(CONTENT_FRAGMENT_CLASS) }.getOrNull() ?: return
         val bridge = BottomSheetBridge.resolve(context, loader, knownBehaviorStateField) ?: return
+        this.contentFragmentClass = contentFragmentClass
+        this.bottomSheetBridge = bridge
 
         registration.onClose {
             val existing = synchronized(sessionsLock) {
@@ -216,11 +220,21 @@ internal object SplitScreenCoordinator {
         activeSessions = sessions.values.toTypedArray()
     }
 
-    private fun attachSession(fragment: Any, root: ViewGroup, bridge: BottomSheetBridge) {
+    /** Catch up when MusicContentFragment.onViewCreated fired before these hooks were installed. */
+    fun attachExisting(fragment: Any, rootView: View) {
+        val cls = contentFragmentClass ?: return
+        val bridge = bottomSheetBridge ?: return
+        if (rootView !is ViewGroup || !cls.isInstance(fragment)) return
+        val exists = synchronized(sessionsLock) { sessions.containsKey(fragment) }
+        if (exists) return
+        attachSession(fragment, rootView, bridge)
+    }
+
+    private fun attachSession(fragment: Any, root: ViewGroup, bridge: BottomSheetBridge): Boolean {
         val sheetId = root.resources.getIdentifier(PLAYER_SHEET_ID_NAME, "id", ModuleConstants.TARGET_PACKAGE)
-        if (sheetId == 0) return
-        val sheet = root.findViewById<View>(sheetId) ?: return
-        val coordinator = sheet.parent as? ViewGroup ?: return
+        if (sheetId == 0) return false
+        val sheet = root.findViewById<View>(sheetId) ?: return false
+        val coordinator = sheet.parent as? ViewGroup ?: return false
 
         detachSession(fragment)
         val session = SplitScreenSession(
@@ -240,6 +254,7 @@ internal object SplitScreenCoordinator {
                 detachSessionIfSame(fragment, session)
             }
         })
+        return true
     }
 
     private fun detachSession(fragment: Any) {

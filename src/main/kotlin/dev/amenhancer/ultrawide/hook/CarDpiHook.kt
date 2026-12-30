@@ -168,6 +168,7 @@ object CarDpiHook {
             if (attachBaseContext != null) {
                 ModernXposedRuntime.hookMethod(attachBaseContext, object : ModernMethodHook() {
                     override fun beforeHookedMethod(param: MethodHookParam) {
+                        (param.thisObject as? Activity)?.let(ActivityRegistry::record)
                         val base = param.args.getOrNull(0) as? Context ?: return
                         val isVirtual = isVirtualDisplay(base)
                         inCarDisplay = isVirtual
@@ -198,6 +199,7 @@ object CarDpiHook {
                 ModernXposedRuntime.hookMethod(onConfigChanged, object : ModernMethodHook() {
                     override fun beforeHookedMethod(param: MethodHookParam) {
                         val activity = param.thisObject as? Activity ?: return
+                        ActivityRegistry.record(activity)
                         val isVirtual = isVirtualDisplay(activity)
                         inCarDisplay = isVirtual
                         if (!isVirtual || !carDpiEnabled) return

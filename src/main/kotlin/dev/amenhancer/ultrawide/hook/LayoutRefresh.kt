@@ -19,6 +19,8 @@ internal object LayoutRefresh : Application.ActivityLifecycleCallbacks {
 
     override fun onActivityResumed(activity: Activity) {
         val target = WeakReference(activity)
+        ActivityRegistry.record(activity)
+        RetroactiveAttach.onActivityResumed(activity)
         CompanionBridge.track(activity)
         runCatching { CompanionBridge.ensureReceiverRegistered(activity) }
         worker.execute {

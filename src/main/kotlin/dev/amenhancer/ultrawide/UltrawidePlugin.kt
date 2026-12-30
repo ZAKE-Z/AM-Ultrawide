@@ -18,6 +18,7 @@ import dev.amenhancer.ultrawide.hook.FeatureInstallation
 import dev.amenhancer.ultrawide.hook.LyricsTimingOffsetHook
 import dev.amenhancer.ultrawide.hook.ModernXposedRuntime
 import dev.amenhancer.ultrawide.hook.PluginConflictQuiet
+import dev.amenhancer.ultrawide.hook.RetroactiveAttach
 import dev.amenhancer.ultrawide.hook.StandalonePlayerInterop
 import dev.amenhancer.ultrawide.hook.TabletArtworkLayoutPolicy
 import dev.amenhancer.ultrawide.hook.LayoutRefresh
@@ -27,7 +28,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 /** 插件构建信息（独立模块版由 AGP BuildConfig 生成，插件形态改为常量）。 */
 object UltrawideBuild {
-    const val VERSION_NAME = "2.0.5"
+    const val VERSION_NAME = "2.0.6"
     const val APPLICATION_ID = "dev.amenhancer.ultrawide"
 }
 
@@ -121,6 +122,8 @@ class UltrawidePlugin : AmppPlugin() {
         }.onFailure { ModernXposedRuntime.log("installEmbedded failed open", it) }
         runCatching { StandalonePlayerInterop.install(classLoader) }
             .onFailure { ModernXposedRuntime.log("StandalonePlayerInterop install failed open", it) }
+        runCatching { RetroactiveAttach.schedule() }
+            .onFailure { ModernXposedRuntime.log("RetroactiveAttach schedule failed", it) }
         PluginConflictQuiet.markOwnRegistrationsObserved()
 
         initialized.set(true)
@@ -132,6 +135,8 @@ class UltrawidePlugin : AmppPlugin() {
         runCatching {
             application.registerActivityLifecycleCallbacks(LayoutRefresh)
         }.onFailure { ModernXposedRuntime.log("registerActivityLifecycleCallbacks failed", it) }
+        runCatching { RetroactiveAttach.attachExistingAll() }
+            .onFailure { ModernXposedRuntime.log("RetroactiveAttach initial scan failed", it) }
         // 独立调节器 App 实时桥：投屏中在调节器里改动，600ms 内同步到画面。
         runCatching { CompanionBridge.start(application) }
             .onFailure { ModernXposedRuntime.log("CompanionBridge start failed", it) }
