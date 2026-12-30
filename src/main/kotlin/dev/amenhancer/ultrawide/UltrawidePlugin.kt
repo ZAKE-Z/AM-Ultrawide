@@ -15,6 +15,7 @@ import dev.amenhancer.ultrawide.hook.CompanionBridge
 import dev.amenhancer.ultrawide.hook.DiagnosticsState
 import dev.amenhancer.ultrawide.hook.DexKitSupport
 import dev.amenhancer.ultrawide.hook.FeatureInstallation
+import dev.amenhancer.ultrawide.hook.HookReadyGate
 import dev.amenhancer.ultrawide.hook.LyricsTimingOffsetHook
 import dev.amenhancer.ultrawide.hook.ModernXposedRuntime
 import dev.amenhancer.ultrawide.hook.PluginConflictQuiet
@@ -28,7 +29,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 /** 插件构建信息（独立模块版由 AGP BuildConfig 生成，插件形态改为常量）。 */
 object UltrawideBuild {
-    const val VERSION_NAME = "2.0.6"
+    const val VERSION_NAME = "2.0.7"
     const val APPLICATION_ID = "dev.amenhancer.ultrawide"
 }
 
@@ -49,84 +50,89 @@ class UltrawidePlugin : AmppPlugin() {
             )
         }
         ModernXposedRuntime.attach(context)
-        DexKitSupport.attachPlugin(context)
-        // 尽早通过 AM++ 模块运行时装载 libdexkit（JNI 绑定正确），
-        // 之后任何路径的 DexKitBridge.create 都能工作。
-        val hostVersion = "${context.hostVersionName} (${context.hostVersionCode})"
-        runCatching { DexKitSupport.ensureLoaded() }
-            .onSuccess { DiagnosticsState.recordHealth("dexkit", "READY", "libdexkit 已绑到模块类加载器", hostVersion) }
-            .onFailure { error ->
-                ModernXposedRuntime.log("early dexkit warm-up failed: ${error.message}")
-                DiagnosticsState.recordHealth("dexkit", "DEGRADED", error.message.orEmpty(), hostVersion)
+        HookReadyGate.install()
+        try {
+            DexKitSupport.attachPlugin(context)
+            // 尽早通过 AM++ 模块运行时装载 libdexkit（JNI 绑定正确），
+            // 之后任何路径的 DexKitBridge.create 都能工作。
+            val hostVersion = "${context.hostVersionName} (${context.hostVersionCode})"
+            runCatching { DexKitSupport.ensureLoaded() }
+                .onSuccess { DiagnosticsState.recordHealth("dexkit", "READY", "libdexkit 已绑到模块类加载器", hostVersion) }
+                .onFailure { error ->
+                    ModernXposedRuntime.log("early dexkit warm-up failed: ${error.message}")
+                    DiagnosticsState.recordHealth("dexkit", "DEGRADED", error.message.orEmpty(), hostVersion)
+                }
+            val settingsPrefs = PluginConfigStore.initialize(File(context.dataDirectory, "config.json"))
+            attachEntryContext(context)
+
+            val application = context.application
+            val classLoader = context.hostClassLoader
+
+            if (!isMainProcess(application)) {
+                ModernXposedRuntime.log("skip non-main process ${currentProcessName(application)}")
+                return
             }
-        val settingsPrefs = PluginConfigStore.initialize(File(context.dataDirectory, "config.json"))
-        attachEntryContext(context)
 
-        val application = context.application
-        val classLoader = context.hostClassLoader
-
-        if (!isMainProcess(application)) {
-            ModernXposedRuntime.log("skip non-main process ${currentProcessName(application)}")
-            return
-        }
-
-        ModernXposedRuntime.log(
-            "AM++ Ultrawide v${UltrawideBuild.VERSION_NAME} loading for Apple Music " +
-                "${context.hostVersionName} (${context.hostVersionCode})",
-        )
-        DiagnosticsState.setHost("Apple Music ${context.hostVersionName} (${context.hostVersionCode})")
-        runCatching {
-            val cl = UltrawidePlugin::class.java.classLoader
-            val detected = cl.loadClass("dev.amenhancer.module.hook.FragmentTabletDualPaneSession") != null
-            DiagnosticsState.setUpstreamDualPaneDetected(detected)
-            if (detected) {
-                ModernXposedRuntime.log("upstream AM++ dual-pane module detected on the same classloader")
+            ModernXposedRuntime.log(
+                "AM++ Ultrawide v${UltrawideBuild.VERSION_NAME} loading for Apple Music " +
+                    "${context.hostVersionName} (${context.hostVersionCode})",
+            )
+            DiagnosticsState.setHost("Apple Music ${context.hostVersionName} (${context.hostVersionCode})")
+            runCatching {
+                val cl = UltrawidePlugin::class.java.classLoader
+                val detected = cl.loadClass("dev.amenhancer.module.hook.FragmentTabletDualPaneSession") != null
+                DiagnosticsState.setUpstreamDualPaneDetected(detected)
+                if (detected) {
+                    ModernXposedRuntime.log("upstream AM++ dual-pane module detected on the same classloader")
+                }
             }
+
+            if (!AppleMusicHostFactory.isSupportedHost(classLoader)) {
+                throw PluginUnsupportedException(
+                    "Apple Music ${context.hostVersionName} does not expose the 7.0+ Fragment player; " +
+                        "update AM++ (upstream provides the version contracts) and retry",
+                )
+            }
+
+            val reader = object : ConfigurationReader {
+                override fun values(): Map<String, *> = PluginConfigStore.values()
+            }
+            val config = TargetConfigClient(reader) { health ->
+                ModernXposedRuntime.log("${health.feature}: ${health.state} - ${health.message} [${health.targetVersion}]")
+                DiagnosticsState.recordHealth(health.feature, health.state.toString(), health.message, health.targetVersion)
+            }
+
+            CarDpiHook.bindRemotePreferences(settingsPrefs)
+            runCatching {
+                AppleMusicHostFactory.installDensity(application, config.settings().appleMusicDpiOverrideDpi)
+            }.onFailure { ModernXposedRuntime.log("installDensity failed open", it) }
+
+            runCatching { FeatureInstallation.registerResources(config) }
+                .onFailure { ModernXposedRuntime.log("registerResources failed open", it) }
+
+            runCatching { CarDpiHook.install() }
+                .onFailure { ModernXposedRuntime.log("CarDpiHook install failed open", it) }
+
+            runCatching { LyricsTimingOffsetHook.install(classLoader) }
+                .onFailure { ModernXposedRuntime.log("LyricsTimingOffsetHook install failed open", it) }
+
+            runCatching {
+                FeatureInstallation.installEmbedded(
+                    config = config,
+                    application = application,
+                    targetClassLoader = classLoader,
+                )
+            }.onFailure { ModernXposedRuntime.log("installEmbedded failed open", it) }
+            runCatching { StandalonePlayerInterop.install(classLoader) }
+                .onFailure { ModernXposedRuntime.log("StandalonePlayerInterop install failed open", it) }
+            runCatching { RetroactiveAttach.schedule() }
+                .onFailure { ModernXposedRuntime.log("RetroactiveAttach schedule failed", it) }
+            PluginConflictQuiet.markOwnRegistrationsObserved()
+
+            initialized.set(true)
+        } finally {
+            HookReadyGate.release()
         }
-
-        if (!AppleMusicHostFactory.isSupportedHost(classLoader)) {
-            throw PluginUnsupportedException(
-                "Apple Music ${context.hostVersionName} does not expose the 7.0+ Fragment player; " +
-                    "update AM++ (upstream provides the version contracts) and retry",
-            )
-        }
-
-        val reader = object : ConfigurationReader {
-            override fun values(): Map<String, *> = PluginConfigStore.values()
-        }
-        val config = TargetConfigClient(reader) { health ->
-            ModernXposedRuntime.log("${health.feature}: ${health.state} - ${health.message} [${health.targetVersion}]")
-            DiagnosticsState.recordHealth(health.feature, health.state.toString(), health.message, health.targetVersion)
-        }
-
-        CarDpiHook.bindRemotePreferences(settingsPrefs)
-        runCatching {
-            AppleMusicHostFactory.installDensity(application, config.settings().appleMusicDpiOverrideDpi)
-        }.onFailure { ModernXposedRuntime.log("installDensity failed open", it) }
-
-        runCatching { FeatureInstallation.registerResources(config) }
-            .onFailure { ModernXposedRuntime.log("registerResources failed open", it) }
-
-        runCatching { CarDpiHook.install() }
-            .onFailure { ModernXposedRuntime.log("CarDpiHook install failed open", it) }
-
-        runCatching { LyricsTimingOffsetHook.install(classLoader) }
-            .onFailure { ModernXposedRuntime.log("LyricsTimingOffsetHook install failed open", it) }
-
-        runCatching {
-            FeatureInstallation.installEmbedded(
-                config = config,
-                application = application,
-                targetClassLoader = classLoader,
-            )
-        }.onFailure { ModernXposedRuntime.log("installEmbedded failed open", it) }
-        runCatching { StandalonePlayerInterop.install(classLoader) }
-            .onFailure { ModernXposedRuntime.log("StandalonePlayerInterop install failed open", it) }
-        runCatching { RetroactiveAttach.schedule() }
-            .onFailure { ModernXposedRuntime.log("RetroactiveAttach schedule failed", it) }
-        PluginConflictQuiet.markOwnRegistrationsObserved()
-
-        initialized.set(true)
     }
 
     override fun onStart() {
